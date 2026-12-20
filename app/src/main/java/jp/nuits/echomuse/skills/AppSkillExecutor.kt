@@ -1,0 +1,139 @@
+package jp.nuits.echomuse.skills
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.media.AudioManager
+import android.net.Uri
+import android.os.SystemClock
+import android.provider.AlarmClock
+import android.util.Log
+import android.view.KeyEvent
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+/**
+ * Runs a [SkillAction] with Android intents. Called on an IO thread.
+ * Starting activities from the background needs the SYSTEM_ALERT_WINDOW app-op
+ * (`adb shell appops set jp.nuits.echomuse SYSTEM_ALERT_WINDOW allow`).
+ */
+class AppSkillExecutor(
+    private val context: Context,
+    private val showHome: () -> Unit,
+    private val http: OkHttpClient = OkHttpClient.Builder()
+        .callTimeout(12, TimeUnit.SECONDS)
+        .build(),
+) {
+    fun run(name: String, params: JSONObject): JSONObject =
+        when (val parsed = AppSkills.parse(name, params)) {
+            is ParseResult.Invalid -> fail("invalid_params: ${parsed.message}")
+            is ParseResult.Ok -> try {
+                execute(parsed.action)
+            } catch (e: ActivityNotFoundException) {
+                fail("unsupported: required app is not installed")
+            } catch (e: SecurityException) {
+                Log.w(TAG, "skill $name refused", e)
+                fail("failed: not allowed to open another app")
+            } catch (e: Exception) {
+                Log.w(TAG, "skill $name failed", e)
+                fail("failed: ${e.javaClass.simpleName}")
+            }
+        }
+
+    private fun execute(action: SkillAction): JSONObject = when (action) {
+        is SkillAction.SetAlarm -> {
+            start(Intent(AlarmClock.ACTION_SET_ALARM).apply {
+                putExtra(AlarmClock.EXTRA_HOUR, action.hour)
+                putExtra(AlarmClock.EXTRA_MINUTES, action.minute)
+                putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                action.label?.let { putExtra(AlarmClock.EXTRA_MESSAGE, it) }
+            })
+            ok(JSONObject().put("time", "%02d:%02d".format(action.hour, action.minute)))
+        }
+        is SkillAction.StartTimer -> {
+            start(Intent(AlarmClock.ACTION_SET_TIMER).apply {
+                putExtra(AlarmClock.EXTRA_LENGTH, action.seconds)
+                putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                action.label?.let { putExtra(AlarmClock.EXTRA_MESSAGE, it) }
+            })
+            ok(JSONObject().put("seconds", action.seconds))
+        }
+        SkillAction.ShowAlarms -> {
+            start(Intent(AlarmClock.ACTION_SHOW_ALARMS))
+            ok()
+        }
+        SkillAction.ShowTimers -> {
+            start(Intent(AlarmClock.ACTION_SHOW_TIMERS))
+            ok()
+        }
+        SkillAction.ShowStopwatch -> {
+            start(Intent(Intent.ACTION_MAIN).apply {
+                setClassName(DESKCLOCK_PACKAGE, "$DESKCLOCK_PACKAGE.DeskClock")
+                putExtra(DESKCLOCK_TAB_EXTRA, DESKCLOCK_TAB_STOPWATCH)
+            })
+            ok(JSONObject().put("note", "Stopwatch screen is open; the user taps Start."))
+        }
+        is SkillAction.PlayYouTube -> playYouTube(action.query)
+        is SkillAction.Media -> {
+            mediaKey(action.command)
+            ok(JSONObject().put("action", action.command.wire))
+        }
+        SkillAction.ShowHome -> {
+            showHome()
+            ok()
+        }
+    }
+
+    private fun playYouTube(query: String): JSONObject {
+        val request = Request.Builder()
+            .url(YouTubeSearch.searchUrl(query))
+            .header("User-Agent", DESKTOP_UA)
+            .header("Accept-Language", "ja-JP,ja;q=0.9")
+            .build()
+        val html = http.newCall(request).execute().use { resp ->
+            if (!resp.isSuccessful) return fail("failed: YouTube search returned HTTP ${resp.code}")
+            resp.body?.string().orEmpty()
+        }
+        val hit = YouTubeSearch.firstHit(html) ?: return fail("failed: no video found for that search")
+        start(Intent(Intent.ACTION_VIEW, Uri.parse(YouTubeSearch.watchUrl(hit.videoId))).apply {
+            setPackage(NEWPIPE_PACKAGE)
+        })
+        return ok(JSONObject().put("title", hit.title).put("video_id", hit.videoId))
+    }
+
+    private fun mediaKey(command: MediaCommand) {
+        val code = when (command) {
+            MediaCommand.PLAY -> KeyEvent.KEYCODE_MEDIA_PLAY
+            MediaCommand.PAUSE -> KeyEvent.KEYCODE_MEDIA_PAUSE
+            MediaCommand.TOGGLE -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+            MediaCommand.NEXT -> KeyEvent.KEYCODE_MEDIA_NEXT
+            MediaCommand.PREVIOUS -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            MediaCommand.STOP -> KeyEvent.KEYCODE_MEDIA_STOP
+        }
+        val audio = context.getSystemService(AudioManager::class.java)
+        val now = SystemClock.uptimeMillis()
+        audio.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0))
+        audio.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0))
+    }
+
+    private fun start(intent: Intent) {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+    }
+
+    private fun ok(payload: JSONObject = JSONObject()) = JSONObject().put("ok", true).put("payload", payload)
+
+    private fun fail(error: String) = JSONObject().put("ok", false).put("error", error)
+
+    companion object {
+        private const val TAG = "EchoMuseSkills"
+        const val NEWPIPE_PACKAGE = "org.schabi.newpipe"
+        const val DESKCLOCK_PACKAGE = "com.android.deskclock"
+        const val DESKCLOCK_TAB_EXTRA = "deskclock.select.tab"
+        const val DESKCLOCK_TAB_STOPWATCH = 3
+        private const val DESKTOP_UA =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+    }
+}

@@ -95,6 +95,10 @@ LineageOS 化の調査メモ（2026-12-20）:
 - [x] 手順4: スマホの Muse アプリ（2026-12-20 済み。MuseGadget36BB12、Wi-Fi 接続・アバター同期を確認）で Developer mode > Allow community devices → Add Device で `MuseGadgetXXXXXX`（ユーザーが操作）
 
 ## 補足
+- **普段の adb は Wi-Fi 経由で使う**: `ADB_EMU=0 adb connect <EchoのIP>:5555`（`persist.adb.tcp.port=5555` 設定済みで再起動後も有効。IP はルーター次第で変わりうるので `adb shell ip -4 addr show wlan0` で確認）。Wi-Fi なら 20MB を約1秒で送れる。
+- F-Droid（署名 SHA-256 43238d51…ccab を確認）を導入済み。APK は `downloads/apks/` に置く。
+- **Widevine（DRM）が壊れている**: `android.hardware.drm@1.1-service.widevine` が `WVDrmPlugin::getProvisionRequest` → MTK_MODULAR_DRM_Crypto で SIGSEGV。Amazon Music（com.amazon.mp3）と Apple Music は起動直後にこれで落ちる（メモリ不足ではない）。NewPipe（DRM 不要）は入れてある。
+- 認識メモリが約1GB（MemTotal 996824K）。amonet 2.x なら 2GB になるはずとの記述あり。未調査。
 - **LineageOS 起動中の adb は、約1MB 以上の転送で USB ごと切れる**（usbipd 経由。TWRP では 20MB/s で問題なし）。大きなファイルは `adb reboot recovery` → TWRP で `/cache` に push → LineageOS に戻して `pm install` する。小さなコマンドは普通に通る。
 - 機器番号は状態ごとに変わる: 純正 1949:01e1 / fastboot 0bb4:0c01 / TWRP 18d1:4ee2 / LineageOS 1949:0331（USB デバッグ ON で 1949:0338）。いずれも BUSID 1-12 で bind 済み。
 - adb は `ADB_EMU=0` で、サーバーを `setsid adb -a nodaemon server &` で先に起動しておくと安定する。

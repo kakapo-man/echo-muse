@@ -18,6 +18,8 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
+import jp.nuits.echomuse.skills.AppSkillExecutor
+import jp.nuits.echomuse.skills.AppSkills
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -268,7 +270,10 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 
 - Supports hands-free realtime voice conversations and live captions on screen.
 - Supports `device.health` to inspect uptime, memory, Wi-Fi and wake-word status.
-- Supports `display.card` to pin or clear a short reminder or status note on the ambient clock screen."""
+- Supports `display.card` to pin or clear a short reminder or status note on the ambient clock screen.
+- Supports `alarm.set` / `timer.start` (Clock app, no UI), `alarm.show`, `timer.show` and `stopwatch.show` (the stopwatch must be started by tapping Start).
+- Supports `youtube.play` to search YouTube and play the top result in NewPipe, and `media.control` (play, pause, toggle, next, previous, stop) for whatever is playing.
+- Supports `display.home` to bring this Muse screen back after another app was opened."""
 
     fun initialize(context: Context) {
         val ctx = context.applicationContext
@@ -1991,7 +1996,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             commands = mapOf(
                 "device.health" to healthCmd,
                 "display.card" to cardCmd,
-            ),
+            ) + AppSkills.specs(),
         )
     }
 
@@ -2038,7 +2043,27 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     JSONObject().put("ok", true).put("payload", JSONObject().put("pinned", text))
                 }
             }
+            in AppSkills.names -> {
+                if (ownerKey != null && store?.pairingMatchesOwner(ownerKey) == false) {
+                    return JSONObject().put("ok", false).put("error", "unpaired")
+                }
+                val executor = appSkillExecutor()
+                    ?: return JSONObject().put("ok", false).put("error", "failed: service not ready")
+                executor.run(name, params)
+            }
             else -> JSONObject().put("ok", false).put("error", "unknown command: $name")
+        }
+    }
+
+    @Volatile
+    private var skillExecutor: AppSkillExecutor? = null
+
+    private fun appSkillExecutor(): AppSkillExecutor? {
+        skillExecutor?.let { return it }
+        val ctx = appContext ?: return null
+        return synchronized(this) {
+            skillExecutor ?: AppSkillExecutor(ctx, showHome = { wakeDisplayAndBringToFront() })
+                .also { skillExecutor = it }
         }
     }
 

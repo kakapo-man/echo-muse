@@ -1,0 +1,88 @@
+package jp.nuits.echomuse.skills
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AppSkillsTest {
+    private fun parse(name: String, json: String = "{}") = AppSkills.parse(name, JSONObject(json))
+
+    private fun invalid(name: String, json: String) =
+        assertTrue("$name $json should be invalid", parse(name, json) is ParseResult.Invalid)
+
+    @Test
+    fun alarmAcceptsNumbersAndNumericStrings() {
+        assertEquals(ParseResult.Ok(SkillAction.SetAlarm(7, 30, null)), parse("alarm.set", """{"hour":7,"minute":30}"""))
+        assertEquals(ParseResult.Ok(SkillAction.SetAlarm(0, 0, "起床")), parse("alarm.set", """{"hour":"0","minute":0.0,"label":" 起床 "}"""))
+    }
+
+    @Test
+    fun alarmRejectsOutOfRangeAndFractions() {
+        invalid("alarm.set", """{"hour":24,"minute":0}""")
+        invalid("alarm.set", """{"hour":7,"minute":60}""")
+        invalid("alarm.set", """{"hour":7.5,"minute":0}""")
+        invalid("alarm.set", """{"minute":0}""")
+        invalid("alarm.set", """{"hour":null,"minute":0}""")
+    }
+
+    @Test
+    fun timerRange() {
+        assertEquals(ParseResult.Ok(SkillAction.StartTimer(180, null)), parse("timer.start", """{"seconds":180}"""))
+        assertEquals(ParseResult.Ok(SkillAction.StartTimer(86400, null)), parse("timer.start", """{"seconds":86400}"""))
+        invalid("timer.start", """{"seconds":0}""")
+        invalid("timer.start", """{"seconds":86401}""")
+        invalid("timer.start", """{"seconds":"abc"}""")
+    }
+
+    @Test
+    fun youtubeQueryIsCleanedAndRequired() {
+        assertEquals(ParseResult.Ok(SkillAction.PlayYouTube("米津玄師 Lemon")), parse("youtube.play", """{"query":"\n米津玄師 Lemon\t"}"""))
+        invalid("youtube.play", """{"query":"   "}""")
+        invalid("youtube.play", "{}")
+        val long = "a".repeat(500)
+        val ok = parse("youtube.play", """{"query":"$long"}""") as ParseResult.Ok
+        assertEquals(120, (ok.action as SkillAction.PlayYouTube).query.length)
+    }
+
+    @Test
+    fun mediaControlActions() {
+        assertEquals(ParseResult.Ok(SkillAction.Media(MediaCommand.PAUSE)), parse("media.control", """{"action":" Pause "}"""))
+        invalid("media.control", """{"action":"rewind"}""")
+    }
+
+    @Test
+    fun noArgumentCommands() {
+        assertEquals(ParseResult.Ok(SkillAction.ShowStopwatch), parse("stopwatch.show"))
+        assertEquals(ParseResult.Ok(SkillAction.ShowHome), parse("display.home"))
+        assertTrue(parse("nope.cmd") is ParseResult.Invalid)
+    }
+
+    @Test
+    fun specsFollowSdkLimits() {
+        val specs = AppSkills.specs()
+        assertEquals(AppSkills.names, specs.keys)
+        for ((name, spec) in specs) {
+            assertTrue(name, Regex("^[a-z]+\\.[a-z_]+$").matches(name) && name.toByteArray().size <= 48)
+            assertTrue(name, spec.getString("description").toByteArray().size <= 300)
+            spec.getJSONObject("required")
+            spec.getJSONObject("optional")
+        }
+    }
+
+    @Test
+    fun youtubeFirstHitSkipsNonVideoEntries() {
+        val html = """
+            ..."adSlotRenderer":{"videoId":"AAAAAAAAAAA"}...
+            "videoRenderer":{"videoId":"SX_ViT4Ra7k","thumbnail":{"thumbnails":[]},"title":{"runs":[{"text":"米津玄師 \"Lemon\" \u0026 more"}]}}
+            "videoRenderer":{"videoId":"BBBBBBBBBBB","title":{"runs":[{"text":"second"}]}}
+        """.trimIndent()
+        assertEquals(YouTubeSearch.Hit("SX_ViT4Ra7k", "米津玄師 \"Lemon\" & more"), YouTubeSearch.firstHit(html))
+        assertNull(YouTubeSearch.firstHit("<html>no results</html>"))
+        assertEquals(
+            "https://www.youtube.com/results?search_query=%E7%B1%B3+a%26b&hl=ja&gl=JP",
+            YouTubeSearch.searchUrl("米 a&b"),
+        )
+    }
+}

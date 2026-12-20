@@ -1,0 +1,178 @@
+package jp.nuits.echomuse.skills
+
+import org.json.JSONObject
+
+/**
+ * Commands that let Muse operate other apps on the Echo Show 5
+ * (clock alarms/timers/stopwatch, YouTube playback through NewPipe, media keys).
+ *
+ * This file is pure Kotlin so the parameter rules can be unit tested;
+ * [AppSkillExecutor] turns a parsed [SkillAction] into Android intents.
+ */
+sealed interface SkillAction {
+    data class SetAlarm(val hour: Int, val minute: Int, val label: String?) : SkillAction
+    data class StartTimer(val seconds: Int, val label: String?) : SkillAction
+    data object ShowAlarms : SkillAction
+    data object ShowTimers : SkillAction
+    data object ShowStopwatch : SkillAction
+    data class PlayYouTube(val query: String) : SkillAction
+    data class Media(val command: MediaCommand) : SkillAction
+    data object ShowHome : SkillAction
+}
+
+enum class MediaCommand(val wire: String) {
+    PLAY("play"), PAUSE("pause"), TOGGLE("toggle"), NEXT("next"), PREVIOUS("previous"), STOP("stop");
+
+    companion object {
+        fun fromWire(value: String): MediaCommand? = entries.firstOrNull { it.wire == value }
+    }
+}
+
+/** Either a valid action or an `invalid_params` message for Muse. */
+sealed interface ParseResult {
+    data class Ok(val action: SkillAction) : ParseResult
+    data class Invalid(val message: String) : ParseResult
+}
+
+object AppSkills {
+    const val ALARM_SET = "alarm.set"
+    const val ALARM_SHOW = "alarm.show"
+    const val TIMER_START = "timer.start"
+    const val TIMER_SHOW = "timer.show"
+    const val STOPWATCH_SHOW = "stopwatch.show"
+    const val YOUTUBE_PLAY = "youtube.play"
+    const val MEDIA_CONTROL = "media.control"
+    const val DISPLAY_HOME = "display.home"
+
+    const val MAX_TIMER_SECONDS = 24 * 60 * 60
+    private const val MAX_LABEL = 60
+    private const val MAX_QUERY = 120
+
+    val names: Set<String> = setOf(
+        ALARM_SET, ALARM_SHOW, TIMER_START, TIMER_SHOW, STOPWATCH_SHOW, YOUTUBE_PLAY, MEDIA_CONTROL, DISPLAY_HOME,
+    )
+
+    /** `commands_v2` entries for link.register. Descriptions stay under 300 bytes. */
+    fun specs(): Map<String, JSONObject> = mapOf(
+        ALARM_SET to spec(
+            "Set an alarm in the Echo Show 5 Clock app at a local time (24h). Returns the time that was set.",
+            required = mapOf("hour" to prop("integer", "Hour 0-23"), "minute" to prop("integer", "Minute 0-59")),
+            optional = mapOf("label" to prop("string", "Short alarm label")),
+        ),
+        ALARM_SHOW to spec("Open the alarm list in the Clock app on screen."),
+        TIMER_START to spec(
+            "Start a countdown timer in the Echo Show 5 Clock app. 1 to 86400 seconds.",
+            required = mapOf("seconds" to prop("integer", "Timer length in seconds, 1-86400")),
+            optional = mapOf("label" to prop("string", "Short timer label")),
+        ),
+        TIMER_SHOW to spec("Open the running timers in the Clock app on screen."),
+        STOPWATCH_SHOW to spec(
+            "Open the stopwatch screen of the Clock app. It cannot be started remotely: tell the user to tap Start on the screen.",
+        ),
+        YOUTUBE_PLAY to spec(
+            "Search YouTube and play the top result on the Echo Show 5 with NewPipe. Use for requests to play a song, artist or video. Returns the video title.",
+            required = mapOf("query" to prop("string", "Search words, e.g. song and artist")),
+            timeoutMs = 20_000,
+        ),
+        MEDIA_CONTROL to spec(
+            "Control what is playing on the Echo Show 5 (e.g. YouTube in NewPipe).",
+            required = mapOf("action" to prop("string", "One of play, pause, toggle, next, previous, stop")),
+        ),
+        DISPLAY_HOME to spec("Bring the Echo Muse screen back to the front, closing the view of other apps."),
+    )
+
+    fun parse(name: String, params: JSONObject): ParseResult = when (name) {
+        ALARM_SET -> {
+            val hour = intParam(params, "hour")
+            val minute = intParam(params, "minute")
+            when {
+                hour == null || hour !in 0..23 -> ParseResult.Invalid("hour must be an integer 0-23")
+                minute == null || minute !in 0..59 -> ParseResult.Invalid("minute must be an integer 0-59")
+                else -> ParseResult.Ok(SkillAction.SetAlarm(hour, minute, label(params)))
+            }
+        }
+        ALARM_SHOW -> ParseResult.Ok(SkillAction.ShowAlarms)
+        TIMER_START -> {
+            val seconds = intParam(params, "seconds")
+            if (seconds == null || seconds !in 1..MAX_TIMER_SECONDS) {
+                ParseResult.Invalid("seconds must be an integer 1-$MAX_TIMER_SECONDS")
+            } else {
+                ParseResult.Ok(SkillAction.StartTimer(seconds, label(params)))
+            }
+        }
+        TIMER_SHOW -> ParseResult.Ok(SkillAction.ShowTimers)
+        STOPWATCH_SHOW -> ParseResult.Ok(SkillAction.ShowStopwatch)
+        YOUTUBE_PLAY -> {
+            val query = cleanText(params.optString("query", ""), MAX_QUERY)
+            if (query.isEmpty()) ParseResult.Invalid("query must not be empty") else ParseResult.Ok(SkillAction.PlayYouTube(query))
+        }
+        MEDIA_CONTROL -> {
+            val cmd = MediaCommand.fromWire(params.optString("action", "").trim().lowercase())
+            if (cmd == null) {
+                ParseResult.Invalid("action must be one of ${MediaCommand.entries.joinToString { it.wire }}")
+            } else {
+                ParseResult.Ok(SkillAction.Media(cmd))
+            }
+        }
+        DISPLAY_HOME -> ParseResult.Ok(SkillAction.ShowHome)
+        else -> ParseResult.Invalid("unknown command: $name")
+    }
+
+    /** Accepts integers given as JSON numbers or numeric strings; rejects fractions. */
+    internal fun intParam(params: JSONObject, key: String): Int? {
+        if (!params.has(key) || params.isNull(key)) return null
+        return when (val v = params.get(key)) {
+            is Int -> v
+            is Long -> if (v in Int.MIN_VALUE..Int.MAX_VALUE) v.toInt() else null
+            is Number -> v.toDouble().let { d -> if (d == Math.floor(d) && d in -1e9..1e9) d.toInt() else null }
+            is String -> v.trim().toIntOrNull()
+            else -> null
+        }
+    }
+
+    private fun label(params: JSONObject): String? =
+        cleanText(params.optString("label", ""), MAX_LABEL).ifEmpty { null }
+
+    internal fun cleanText(raw: String, max: Int): String =
+        raw.filter { !it.isISOControl() }.trim().take(max)
+
+    private fun prop(type: String, description: String) =
+        JSONObject().put("type", type).put("description", description)
+
+    private fun spec(
+        description: String,
+        required: Map<String, JSONObject> = emptyMap(),
+        optional: Map<String, JSONObject> = emptyMap(),
+        timeoutMs: Int? = null,
+    ): JSONObject = JSONObject()
+        .put("description", description)
+        .put("required", JSONObject().apply { required.forEach { (k, v) -> put(k, v) } })
+        .put("optional", JSONObject().apply { optional.forEach { (k, v) -> put(k, v) } })
+        .apply { if (timeoutMs != null) put("timeout_ms", timeoutMs) }
+}
+
+/** Picks the first regular video (not ads, shorts shelves or channels) from a YouTube results page. */
+object YouTubeSearch {
+    data class Hit(val videoId: String, val title: String)
+
+    private val renderer = Regex(
+        "\"videoRenderer\":\\{\"videoId\":\"([A-Za-z0-9_-]{11})\".{0,4000}?\"title\":\\{\"runs\":\\[\\{\"text\":\"((?:[^\"\\\\]|\\\\.)*)\"",
+        RegexOption.DOT_MATCHES_ALL,
+    )
+
+    fun firstHit(html: String): Hit? {
+        val m = renderer.find(html) ?: return null
+        return Hit(m.groupValues[1], unescapeJson(m.groupValues[2]))
+    }
+
+    fun searchUrl(query: String): String =
+        "https://www.youtube.com/results?search_query=" + java.net.URLEncoder.encode(query, "UTF-8") + "&hl=ja&gl=JP"
+
+    fun watchUrl(videoId: String) = "https://www.youtube.com/watch?v=$videoId"
+
+    private fun unescapeJson(s: String): String = try {
+        JSONObject("{\"t\":\"$s\"}").getString("t")
+    } catch (_: Exception) {
+        s
+    }
+}
