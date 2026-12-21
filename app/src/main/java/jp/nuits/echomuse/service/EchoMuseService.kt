@@ -287,6 +287,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 - Supports `display.card` to pin or clear a short reminder or status note on the ambient clock screen.
 - Supports `alarm.set` / `timer.start` (Clock app, no UI), `alarm.show`, `timer.show` and `stopwatch.show` (the stopwatch must be started by tapping Start).
 - Supports `youtube.play` to search YouTube and play the top result in NewPipe, and `media.control` (play, pause, toggle, next, previous, stop) for whatever is playing.
+- Supports `music.play` for Apple Music and Amazon Music, only when the user names one of them. Both are heavy on this 1 GB device; `youtube.play` is the default for music.
 - Supports `display.home` to bring this Muse screen back after another app was opened.
 - Supports `display.show` for a card with text or a list, and `display.ask` for a question with tap buttons (waits up to 60 seconds). Prefer them when content is easier to read than to hear. A tap can come from anyone at the screen and does not replace Muse's own approval steps.
 - The standby screen shows an hourly weather chart. `weather.set_place` changes its city and `weather.open` opens the detailed Yahoo! Japan page."""

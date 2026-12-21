@@ -42,6 +42,8 @@ class AppSkillExecutor(
         .callTimeout(12, TimeUnit.SECONDS)
         .build(),
 ) {
+    private val musicPlayer = MusicAppPlayer(context)
+
     fun run(name: String, params: JSONObject): JSONObject =
         when (val parsed = AppSkills.parse(name, params)) {
             is ParseResult.Invalid -> fail("invalid_params: ${parsed.message}")
@@ -51,7 +53,7 @@ class AppSkillExecutor(
                 fail("unsupported: required app is not installed")
             } catch (e: SecurityException) {
                 Log.w(TAG, "skill $name refused", e)
-                fail("failed: not allowed to open another app")
+                fail("failed: Android did not allow this; a permission is missing on the device")
             } catch (e: Exception) {
                 Log.w(TAG, "skill $name failed", e)
                 fail("failed: ${e.javaClass.simpleName}")
@@ -112,6 +114,12 @@ class AppSkillExecutor(
         }
         is SkillAction.SetWeatherPlace -> host.setWeatherPlace(action.name)?.let { ok(summary(it)) }
             ?: fail("failed: place not found")
+        is SkillAction.PlayMusic -> if (action.app == MusicApp.APPLE) openAppleMusic(action.query) else {
+            val playing = musicPlayer.play(action.app, action.query)
+            host.showHome()
+            if (playing == null) fail("failed: ${action.app.wire} music did not start playing")
+            else ok(JSONObject().put("title", playing.title).put("artist", playing.artist))
+        }
         SkillAction.OpenWeather -> {
             start(weatherIntent(context, host.weatherUrl()))
             ok()
@@ -139,10 +147,25 @@ class AppSkillExecutor(
             resp.body?.string().orEmpty()
         }
         val hit = YouTubeSearch.firstHit(html) ?: return fail("failed: no video found for that search")
+        musicPlayer.closeOthers(keep = null)
         start(Intent(Intent.ACTION_VIEW, Uri.parse(YouTubeSearch.watchUrl(hit.videoId))).apply {
             setPackage(NEWPIPE_PACKAGE)
         })
         return ok(JSONObject().put("title", hit.title).put("video_id", hit.videoId))
+    }
+
+    private fun openAppleMusic(query: String): JSONObject {
+        val body = http.newCall(Request.Builder().url(AppleMusicSearch.searchUrl(query)).build()).execute().use { resp ->
+            if (!resp.isSuccessful) return fail("failed: Apple Music search returned HTTP ${resp.code}")
+            resp.body?.string().orEmpty()
+        }
+        val hit = AppleMusicSearch.firstHit(body) ?: return fail("failed: no song found for that search")
+        musicPlayer.closeOthers(keep = MusicApp.APPLE)
+        start(Intent(Intent.ACTION_VIEW, Uri.parse(hit.url)).apply { setPackage(MusicApp.APPLE.packageName) })
+        return ok(
+            JSONObject().put("title", hit.title).put("artist", hit.artist)
+                .put("playing", false).put("note", "The song page is open; the user taps the song to play it."),
+        )
     }
 
     private fun mediaKey(command: MediaCommand) {

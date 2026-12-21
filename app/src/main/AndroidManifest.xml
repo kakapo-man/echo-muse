@@ -15,6 +15,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
     <uses-permission android:name="android.permission.DISABLE_KEYGUARD" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
@@ -25,6 +26,8 @@
 
     <queries>
         <package android:name="jp.co.yahoo.android.weather.type1" />
+        <package android:name="com.amazon.mp3" />
+        <package android:name="com.apple.android.music" />
     </queries>
 
     <application
@@ -53,6 +56,17 @@
             android:name=".service.EchoMuseService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+
+        <!-- Reads no notifications: Android requires a listener for controlling music apps. -->
+        <service
+            android:name=".skills.MediaAccessService"
+            android:exported="true"
+            android:label="Echo Muse（音楽の操作）"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
 
         <!-- Restricted to ADB shell (com.android.shell) and system/root callers -->
         <receiver

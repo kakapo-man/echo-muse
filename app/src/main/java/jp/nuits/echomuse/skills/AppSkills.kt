@@ -25,6 +25,7 @@ sealed interface SkillAction {
     /** [name] is null for the automatic location. */
     data class SetWeatherPlace(val name: String?) : SkillAction
     data object OpenWeather : SkillAction
+    data class PlayMusic(val app: MusicApp, val query: String) : SkillAction
 }
 
 /** A panel Muse puts on the screen. With [choices] it waits for a tap on one of them. */
@@ -66,6 +67,7 @@ object AppSkills {
     const val DISPLAY_ASK = "display.ask"
     const val WEATHER_SET_PLACE = "weather.set_place"
     const val WEATHER_OPEN = "weather.open"
+    const val MUSIC_PLAY = "music.play"
 
     /** How long a question stays on screen, and the longer limit Muse is told to wait for the result. */
     const val ASK_SECONDS = 60
@@ -82,7 +84,7 @@ object AppSkills {
 
     val names: Set<String> = setOf(
         ALARM_SET, ALARM_SHOW, TIMER_START, TIMER_SHOW, STOPWATCH_SHOW, YOUTUBE_PLAY, MEDIA_CONTROL, DISPLAY_HOME,
-        DISPLAY_SHOW, DISPLAY_ASK, WEATHER_SET_PLACE, WEATHER_OPEN,
+        DISPLAY_SHOW, DISPLAY_ASK, WEATHER_SET_PLACE, WEATHER_OPEN, MUSIC_PLAY,
     )
 
     /** `commands_v2` entries for link.register. Descriptions stay under 300 bytes. */
@@ -132,6 +134,14 @@ object AppSkills {
         WEATHER_SET_PLACE to spec(
             "Set the place of the weather chart on the standby screen. Omit place to detect the current city from the internet connection. Returns the place and today's forecast.",
             optional = mapOf("place" to prop("string", "Japanese city name, e.g. 名古屋市")),
+            timeoutMs = 60_000,
+        ),
+        MUSIC_PLAY to spec(
+            "Use only when the user names Apple Music or Amazon Music; otherwise use youtube.play. apple: opens the song page, and the user must tap Play. amazon: starts by itself within a minute, maybe with a similar song. Tell the user the returned title.",
+            required = mapOf(
+                "service" to prop("string", "apple or amazon"),
+                "query" to prop("string", "Search words, e.g. song and artist"),
+            ),
             timeoutMs = 60_000,
         ),
         WEATHER_OPEN to spec("Open the detailed Yahoo! Japan weather page for the place of the weather chart."),
@@ -198,6 +208,15 @@ object AppSkills {
         WEATHER_SET_PLACE -> ParseResult.Ok(
             SkillAction.SetWeatherPlace(if (params.isNull("place")) null else cleanText(params.optString("place"), MAX_LABEL).ifEmpty { null }),
         )
+        MUSIC_PLAY -> {
+            val query = cleanText(params.optString("query", ""), MAX_QUERY)
+            val app = MusicApp.fromWire(params.optString("service", "").trim().lowercase())
+            when {
+                query.isEmpty() -> ParseResult.Invalid("query must not be empty")
+                app == null -> ParseResult.Invalid("service must be apple or amazon")
+                else -> ParseResult.Ok(SkillAction.PlayMusic(app, query))
+            }
+        }
         WEATHER_OPEN -> ParseResult.Ok(SkillAction.OpenWeather)
         else -> ParseResult.Invalid("unknown command: $name")
     }
@@ -246,6 +265,22 @@ object AppSkills {
         .put("required", JSONObject().apply { required.forEach { (k, v) -> put(k, v) } })
         .put("optional", JSONObject().apply { optional.forEach { (k, v) -> put(k, v) } })
         .apply { if (timeoutMs != null) put("timeout_ms", timeoutMs) }
+}
+
+/** Apple's public catalog search. Apple Music ignores searches from other apps, but opens links to a song. */
+object AppleMusicSearch {
+    data class Hit(val url: String, val title: String, val artist: String)
+
+    fun searchUrl(query: String): String =
+        "https://itunes.apple.com/search?country=jp&lang=ja_jp&entity=song&limit=1&term=" +
+            java.net.URLEncoder.encode(query, "UTF-8")
+
+    fun firstHit(body: String): Hit? {
+        val song = JSONObject(body).optJSONArray("results")?.optJSONObject(0) ?: return null
+        val url = song.optString("trackViewUrl")
+        if (!url.startsWith("https://music.apple.com/")) return null
+        return Hit(url, song.optString("trackName"), song.optString("artistName"))
+    }
 }
 
 /** Picks the first regular video (not ads, shorts shelves or channels) from a YouTube results page. */

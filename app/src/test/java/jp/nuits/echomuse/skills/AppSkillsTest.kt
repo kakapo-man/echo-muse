@@ -78,6 +78,24 @@ class AppSkillsTest {
     }
 
     @Test
+    fun musicNeedsServiceAndQuery() {
+        assertEquals(ParseResult.Ok(SkillAction.PlayMusic(MusicApp.AMAZON, "Lemon")), parse("music.play", """{"query":"Lemon","service":"amazon"}"""))
+        assertEquals(ParseResult.Ok(SkillAction.PlayMusic(MusicApp.APPLE, "Lemon")), parse("music.play", """{"query":"Lemon","service":"Apple"}"""))
+        invalid("music.play", """{"query":"Lemon"}""")
+        invalid("music.play", """{"query":" ","service":"apple"}""")
+        invalid("music.play", """{"query":"Lemon","service":"spotify"}""")
+    }
+
+    @Test
+    fun appleMusicTakesOnlyAppleLinks() {
+        fun body(url: String) = """{"results":[{"trackViewUrl":"$url","trackName":"Lemon","artistName":"米津玄師"}]}"""
+        val url = "https://music.apple.com/jp/album/lemon/1?i=2"
+        assertEquals(AppleMusicSearch.Hit(url, "Lemon", "米津玄師"), AppleMusicSearch.firstHit(body(url)))
+        assertNull(AppleMusicSearch.firstHit(body("https://example.com/")))
+        assertNull(AppleMusicSearch.firstHit("""{"resultCount":0,"results":[]}"""))
+    }
+
+    @Test
     fun weatherPlaceIsOptional() {
         assertEquals(ParseResult.Ok(SkillAction.SetWeatherPlace(null)), parse("weather.set_place"))
         assertEquals(ParseResult.Ok(SkillAction.SetWeatherPlace(null)), parse("weather.set_place", """{"place":null}"""))
