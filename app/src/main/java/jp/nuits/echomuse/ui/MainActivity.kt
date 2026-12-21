@@ -268,6 +268,7 @@ class MainActivity : Activity() {
     private lateinit var cardPanel: LinearLayout
     private lateinit var weatherView: WeatherView
     private lateinit var nowPlayingPanel: FrameLayout
+    private var columnSpread: Boolean? = null
     private lateinit var nowPlayingArt: ImageView
     private lateinit var nowPlayingTitle: TextView
     private lateinit var nowPlayingArtist: TextView
@@ -362,7 +363,7 @@ class MainActivity : Activity() {
 
     companion object {
         private val TIME_FMT = DateTimeFormatter.ofPattern("HH:mm")
-        private val DATE_FMT = DateTimeFormatter.ofPattern("M月d日　EEEE", Locale.JAPANESE)
+        private val DATE_FMT = DateTimeFormatter.ofPattern("yy/MM/dd(E)", Locale.JAPANESE)
         private const val REQ_PERMISSIONS = 2001
         private const val STRETCH_MS = 4_900L // the waking clip once
         private const val BROWSER_HEIGHT = 76
@@ -435,6 +436,7 @@ class MainActivity : Activity() {
 
     private fun renderNowPlaying(now: NowPlaying?) {
         nowPlayingPanel.visibility = if (now == null) View.GONE else View.VISIBLE
+        spreadColumn()
         if (now == null) {
             nowPlayingArt.setImageDrawable(null)
             return
@@ -803,40 +805,39 @@ class MainActivity : Activity() {
         addView(panel, MATCH_PARENT, MATCH_PARENT)
         val brand = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
-            addView(label("Echo Muse", 24, true).apply { icon(R.drawable.ic_wave, 34, mint) })
+            dateTextView = label("", 26, true).apply { icon(R.drawable.ic_wave, 32, mint) }
+            addView(dateTextView)
             micState = label("", 17, true).apply { setPadding(12, 0, 0, 0) }
             addView(micState)
         }
-        panel.place(brand, 40, 28, 310, 54)
+        panel.place(brand, 14, 8, 344, 54)
         standbyNightBtn = roundButton(R.drawable.ic_moon, "夜間モード") { EchoMuseRuntime.toggleNightDim() }
-        panel.place(standbyNightBtn, 356, 28, 54, 54)
+        panel.place(standbyNightBtn, 364, 8, 54, 54)
         val gear = roundButton(R.drawable.ic_gear, "設定") {
             walk.stop()
             renderSettings(EchoMuseRuntime.state.value)
             settingsOverlay.visibility = View.VISIBLE
         }
-        panel.place(gear, 424, 28, 54, 54)
+        panel.place(gear, 424, 8, 54, 54)
         val clock = FrameLayout(context).apply {
-            clockTextView = label("", 104).apply {
+            clockTextView = label("", 128).apply {
                 typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
                 letterSpacing = -0.04f
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
             }
-            place(clockTextView, 0, 0, 300, 100)
-            dateTextView = label("", 23).apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }
-            place(dateTextView, 312, 22, 228, 34)
+            place(clockTextView, 0, -14, 340, 156)
             linkStatusView = label("", 16).apply {
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                maxLines = 2
+                maxLines = 3
             }
-            place(linkStatusView, 312, 56, 228, 40)
+            place(linkStatusView, 346, 28, 200, 64)
             weatherView = WeatherView(context).apply {
                 visibility = View.GONE
                 setOnClickListener { openWeather() }
             }
-            place(weatherView, 0, 108, 440, 168)
+            place(weatherView, 0, 122, 440, 168)
             nowPlayingPanel = buildNowPlayingPanel()
-            place(nowPlayingPanel, 0, 284, 440, 92)
+            place(nowPlayingPanel, 0, 298, 440, 92)
             // A note from Muse covers the song until it is cleared; the weather stays visible.
             pinnedNoticeView = label("", 20).apply {
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
@@ -845,9 +846,9 @@ class MainActivity : Activity() {
                 maxLines = 3
                 ellipsize = android.text.TextUtils.TruncateAt.END
             }
-            place(pinnedNoticeView, 0, 284, 440, 92)
+            place(pinnedNoticeView, 0, 298, 440, 92)
         }
-        panel.place(clock, 38, 84, 540, 376)
+        panel.place(clock, 38, 62, 546, 390)
         clock.pivotY = 105f
         clock.pivotX = 172f
         val portrait = FrameLayout(context)
@@ -1174,6 +1175,17 @@ class MainActivity : Activity() {
             .show()
     }
 
+    /** With no song and no note below, the clock and the weather use the free height. */
+    private fun spreadColumn() {
+        val free = nowPlayingPanel.visibility == View.GONE && pinnedNoticeView.visibility == View.GONE
+        if (columnSpread == free) return
+        val first = columnSpread == null
+        columnSpread = free
+        listOf(clockTextView to 22f, linkStatusView to 22f, weatherView to 56f).forEach { (view, down) ->
+            view.animate().translationY(if (free) down else 0f).setDuration(if (first) 0 else 400).start()
+        }
+    }
+
     private fun updateClockText() {
         if (!::clockTextView.isInitialized) return
         val now = LocalDateTime.now()
@@ -1330,6 +1342,7 @@ class MainActivity : Activity() {
         }
         pinnedNoticeView.text = st.pinnedNotice
         pinnedNoticeView.visibility = if (st.pinnedNotice.isEmpty()) View.GONE else View.VISIBLE
+        spreadColumn()
         renderMessage(st)
         activityView.visibility = if (st.activity != null && st.browser == null) View.VISIBLE else View.GONE
         activityView.text = st.activity?.text?.ifEmpty { "作業中" }

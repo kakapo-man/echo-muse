@@ -54,6 +54,8 @@ Muse からのメッセージ（`protocol/ChatFeed.kt`, `ChatInbox.kt`）: `/cha
 検索中の表示（`EchoMuseService.followBrowser`, `MainActivity.renderBrowser`）: Muse が自分のパソコンのブラウザを使うと、`delta.presentation` の `kind=browser_task`（SDK の説明にはない。2026-12-21 に実機で確認）が同じ id のまま何度も届く。`version` は変わらないので、新しいかどうかは `updated_at_ms` で見る。「検索中・何手目・ページ名」だけを出し、「見る」を押した時だけ `latest_screenshot.url`（`sandbox://` を取れば `/fs/raw` で読める JPEG）を全画面にする（ユーザーの希望）。機器名が入っていないので、直前のユーザーの発言がこの Echo からの時だけ出す。6秒新しい知らせがなければ履歴から読み直す。
 作業中の通話（`EchoMuseUiState.workingHere`）: この Echo から頼んだ検索や `agent.status` の作業が続く間は、話し終わっても紫の枠と作業中の動きのままにし、無言による自動終了も数えない（通話全体の上限5分は変わらない）。`hatch.voice.turn_settled` の `async_handoffs_pending` は返事待ちの意味もあるので使わない。ログは `activity …` と `browser task …`。`kind=file` の PDF は先頭5ページを縦に並べて全画面で読める。
 
+待機画面の左の列（`spreadColumn`）: 上の余白にロゴと日付（`26/12/21(月)`）、その下に時計・天気・音楽またはメモ。音楽もメモもない時は時計と天気を少し下げて上下の釣り合いを取る。
+
 通話画面の会話（`protocol/TalkLog.kt`, `MainActivity.renderCall`）: この Echo で話した会話を最大60件、灰色の小さい字で載せる（あなたの言葉は緑）。出した画像（見本つき）・音声・YouTube も同じ流れの中に並び、押すと開く（YouTube は音を拾うので通話を切ってから）。見本は `cache/thumbs/`。元は `/chat/history` と `/chat/subscribe` で、`chat_context.device_id` がこの Echo のものだけ（スマホの会話は出さない）。今の通話の Muse の言葉は字幕（`callLines`）から出す。通話が終わって2秒後に履歴を読み直して埋める。画面に触ると、通話が自動で切れるまでの時間が延びる。ログは `talk line, user=…`。
 
 アバターの動き（`protocol/AvatarSync.kt`, `MainActivity.standbyClip` / `renderCall`）: 動画はすべて Muse の `/api/gadget/identity` から届くもの。`agent.status` の `activity_code` で切り替え、`activity_text` を頭の上に出す。作業中＝`working`、`making_something`＝光る玉、作り終わり＝`milestone_level_up`（星とマント）、ほかの作業の終わり・新着・許可待ち・2〜5分ごと＝`waking`（伸び）、通話で Muse が話す時＝`call_idle`（縦長なので正方形に切り抜く）。通話の段階は実際に音が出ているかで決める（返事が開いたまま黙って作業している間は「考えています」）。`connecting` は `idle` と、`waiting_for_subagents` は `working` と同じ動画なので使わない（2026-12-21 時点）。
