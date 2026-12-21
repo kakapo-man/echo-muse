@@ -66,6 +66,7 @@ import jp.nuits.echomuse.ble.AndroidBlePairingServer
 import android.widget.Toast
 import kotlinx.coroutines.withContext
 import jp.nuits.echomuse.audio.SoundPlayer
+import jp.nuits.echomuse.audio.VoiceNote
 import jp.nuits.echomuse.protocol.BrowserTask
 import jp.nuits.echomuse.protocol.MessageLog
 import jp.nuits.echomuse.protocol.MuseActivity
@@ -78,6 +79,7 @@ import jp.nuits.echomuse.protocol.VmFiles
 import jp.nuits.echomuse.protocol.ChatFeed
 import jp.nuits.echomuse.protocol.ChatInbox
 import jp.nuits.echomuse.protocol.ChatMessage
+import jp.nuits.echomuse.protocol.ChatSend
 import jp.nuits.echomuse.protocol.AuthRejectionGate
 import jp.nuits.echomuse.protocol.AvatarAssets
 import jp.nuits.echomuse.protocol.AvatarSync
@@ -134,6 +136,9 @@ enum class ErrorSeverity {
 /** A picture from Muse shown over the whole screen. */
 class ShownImage(val bitmap: Bitmap, val caption: String, val id: Long, /** Of a document, read by scrolling. */ val pages: List<Bitmap> = emptyList())
 
+/** A request spoken on the standby screen and sent to the chat without a call. */
+enum class VoiceNoteState { NONE, RECORDING, SENDING, WAITING, NOTHING_HEARD, FAILED }
+
 data class EchoMuseUiState(
     val initialized: Boolean = false,
     val hasMicPermission: Boolean = false,
@@ -170,6 +175,7 @@ data class EchoMuseUiState(
     /** Newest first, kept until the app restarts. The first [unreadMessages] have not been opened yet. */
     val chatMessages: List<ChatMessage> = emptyList(),
     val unreadMessages: Int = 0,
+    val voiceNote: VoiceNoteState = VoiceNoteState.NONE,
     val approvalPending: Boolean = false,
     /** Null while Muse is not working. */
     val activity: MuseActivity? = null,
@@ -343,6 +349,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 appContext = ctx
                 store = GadgetStateStore(File(ctx.filesDir, "musegadget"))
                 messageLog = MessageLog(File(ctx.filesDir, "chat-messages.json"))
+                talkStore = MessageLog(File(ctx.filesDir, "talk-lines.json"))
                 sharedLog = SharedLog(File(ctx.filesDir, "shared-items.json"))
                 weatherRepository = WeatherRepository(File(ctx.filesDir, "weather-place.json"))
                 val videoCall = uiPrefs(ctx).getBoolean(PREF_VIDEO_CALL, false)
@@ -351,6 +358,10 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         }
         refreshStateFromDisk()
         _state.value.pairedOwnerKey.let { owner ->
+            if (_state.value.talk.isEmpty()) {
+                val saved = talkStore?.load(owner).orEmpty().map(MessageLog::line)
+                _state.update { if (it.pairedOwnerKey == owner) it.copy(talk = TalkLog.merge(saved, it.talk)) else it }
+            }
             if (_state.value.chatMessages.isEmpty()) addChatMessages(messageLog?.load(owner).orEmpty(), owner)
         }
         ensureBackgroundLoops()
@@ -554,9 +565,76 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 
     private var sharedLog: SharedLog? = null
     private var messageLog: MessageLog? = null
+    private var talkStore: MessageLog? = null
 
     @Volatile
     private var activeSilenceTimer: CallSilenceTimer? = null
+
+    /** Set while a request is being recorded; the audio loop feeds it. */
+    @Volatile
+    private var voiceNote: VoiceNote? = null
+
+    @Volatile
+    private var noteSentAtMs = Long.MAX_VALUE
+    private var noteStateJob: Job? = null
+
+    /** The button beside the talk button: starts a recording, or sends it without waiting for silence. */
+    fun toggleVoiceNote() {
+        val note = voiceNote
+        if (note != null) {
+            finishVoiceNote(note, if (note.heardSpeech) VoiceNote.Progress.DONE else VoiceNote.Progress.NOTHING_HEARD)
+            return
+        }
+        val s = _state.value
+        if (isCallActive || !s.isPaired || !s.hasMicPermission || s.voiceNote == VoiceNoteState.SENDING) return
+        soundPlayer?.stop()
+        voiceNote = VoiceNote(RealtimeVoiceCall.SAMPLE_RATE)
+        showNoteState(VoiceNoteState.RECORDING)
+    }
+
+    fun cancelVoiceNote() {
+        if (voiceNote == null) return
+        voiceNote = null
+        showNoteState(VoiceNoteState.NONE)
+    }
+
+    private fun finishVoiceNote(note: VoiceNote, end: VoiceNote.Progress) {
+        synchronized(this) {
+            if (voiceNote !== note) return
+            voiceNote = null
+        }
+        if (end == VoiceNote.Progress.DONE) scope.launch { sendVoiceNote(note.wav()) }
+        else showNoteState(VoiceNoteState.NOTHING_HEARD, clearAfterMs = 4_000L)
+    }
+
+    private suspend fun sendVoiceNote(wav: ByteArray) {
+        showNoteState(VoiceNoteState.SENDING)
+        try {
+            val link = activeControlLink.get()?.takeIf { it.session.isReadyAndOpen } ?: throw java.io.IOException("not connected")
+            val pairing = store?.loadPairing()?.takeIf { it.ownerKey() == link.ownerKey } ?: throw java.io.IOException("not paired")
+            noteSentAtMs = System.currentTimeMillis()
+            showNoteState(VoiceNoteState.WAITING, clearAfterMs = 120_000L)
+            ChatSend.voice(link.session, pairing.nodeId, wav)
+            Log.i(TAG, "voice note of ${wav.size} bytes sent")
+        } catch (e: Exception) {
+            if (e is CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+            Log.w(TAG, "voice note: ${e.message}")
+            showNoteState(VoiceNoteState.FAILED, clearAfterMs = 8_000L)
+        }
+    }
+
+    private fun showNoteState(next: VoiceNoteState, clearAfterMs: Long? = null) {
+        synchronized(this) {
+            noteStateJob?.cancel()
+            _state.update { it.copy(voiceNote = next) }
+            noteStateJob = clearAfterMs?.let {
+                scope.launch {
+                    delay(it)
+                    _state.update { s -> if (s.voiceNote == next) s.copy(voiceNote = VoiceNoteState.NONE) else s }
+                }
+            }
+        }
+    }
 
     /** The user touches the call screen, e.g. to read back: do not hang up yet. */
     fun keepCallOpen() {
@@ -568,7 +646,13 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         val lines = events.mapNotNull { TalkLog.parse(it, device) }.map { it.copy(text = sanitizeDisplayText(it.text)) }
         if (lines.isEmpty()) return
         if (events.size == 1) Log.i(TAG, "talk line, user=${lines[0].fromUser}")
-        _state.update { if (it.pairedOwnerKey == ownerKey) it.copy(talk = TalkLog.merge(it.talk, lines)) else it }
+        val talk = _state.updateAndGet {
+            if (it.pairedOwnerKey == ownerKey) it.copy(talk = TalkLog.merge(it.talk, lines)) else it
+        }.takeIf { it.pairedOwnerKey == ownerKey }?.talk ?: return
+        talkStore?.save(ownerKey, talk.map(MessageLog::message))
+        if (lines.any { !it.fromUser && it.atMs >= noteSentAtMs }) {
+            _state.update { if (it.voiceNote == VoiceNoteState.WAITING) it.copy(voiceNote = VoiceNoteState.NONE) else it }
+        }
     }
 
     private var talkReloadJob: Job? = null
@@ -735,6 +819,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         scope.launch {
             val result = try {
                 if (name == "chat.event") handleChatEvent(JSONObject(params), null)
+                else if (name == "chat.voice_file") sendVoiceNote(File(appContext!!.filesDir, "voice-note-test.wav").readBytes())
                 else executeDeviceCommand(name, JSONObject(params))
             } catch (_: org.json.JSONException) {
                 "params is not a JSON object"
@@ -793,6 +878,10 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 val shown = update.scheduled || _state.value.callPhase == CallPhase.IDLE
                 Log.i(TAG, "chat message from Muse, scheduled=${update.scheduled} shown=$shown")
                 if (shown) addChatMessages(listOf(update.message), ownerKey)
+                // The answer to a voice note names no device, so it comes this way.
+                if (!update.scheduled) _state.update {
+                    if (it.voiceNote == VoiceNoteState.WAITING) it.copy(voiceNote = VoiceNoteState.NONE) else it
+                }
             }
             is ChatInbox.Update.Presentation -> {
                 // Pictures asked for on the phone stay off this screen: anyone in the room can see it.
@@ -861,12 +950,12 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         _state.value.chatMessages.firstOrNull()?.let { markChatRead(it.atMs) }
         val id = nextCardId.incrementAndGet()
         _state.update { s ->
-            val rows = (s.chatMessages.map { it to null } + s.shared.map { ChatMessage(it.item.title.ifEmpty { "無題" }, it.item.atMs) to it })
+            val rows = (MessageLog.chat(s.chatMessages, s.talk).map { it to null } + s.shared.map { ChatMessage(it.item.title.ifEmpty { "無題" }, it.item.atMs) to it })
                 .sortedByDescending { it.first.atMs }
             val card = DisplayCard(
                 title = "${s.museName} の履歴",
                 body = if (rows.isEmpty()) "まだありません" else "",
-                items = rows.map { (message, _) -> "${message.timeLabel()}\n${message.text}" },
+                items = rows.map { (message, _) -> (if (message.fromUser) "あなた  " else "") + "${message.timeLabel()}\n${message.text}" },
                 links = rows.mapIndexedNotNull { i, (_, item) -> item?.let { i to it } }.toMap(),
                 id = id,
             )
@@ -1231,8 +1320,10 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         avatarSyncOwnerKey = ""
         val st = store
         st?.unpair()
+        cancelVoiceNote()
         sharedLog?.clear()
         messageLog?.clear()
+        talkStore?.clear()
         thumbDir()?.deleteRecursively()
         if (st != null) {
             synchronized(pendingEndCallsLock) { prunePendingEndCallsLocked() }
@@ -1357,6 +1448,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             activeCallGen = callGen
             activeCallOwnerKey = pairing.ownerKey()
         }
+        cancelVoiceNote()
 
         // Discard pre-wake audio so the spoken "Hey Muse" wake phrase (and local wake chime)
         // is never transmitted to Muse as a user chat utterance.
@@ -2785,7 +2877,12 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 
                         val inCooldown = nowElapsed < _state.value.postHangupGuardUntilElapsedMs
                         val curState = _state.value
+                        voiceNote?.let { note ->
+                            val progress = if (hwMuted) VoiceNote.Progress.NOTHING_HEARD else note.feed(frameShorts, readTotal)
+                            if (progress != VoiceNote.Progress.LISTENING) finishVoiceNote(note, progress)
+                        }
                         val shouldDetect = !callActive &&
+                            voiceNote == null &&
                             !inCooldown &&
                             curState.wakeWordEnabled &&
                             curState.isPaired &&

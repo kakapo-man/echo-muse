@@ -18,6 +18,7 @@ class TalkLogTest {
         assertEquals(TalkLine("a", false, "はい", 6), parse("message.assistant", 6, """{"message_id":"assistant-msg-a","content":"はい",$here}"""))
         assertNull(parse("message.user", 5, """{"message_id":"u","content":"秘密","chat_context":{"device_id":"phone"}}"""))
         assertNull(parse("message.user", 5, """{"message_id":"u","content":"秘密"}"""))
+        assertEquals("天気は", parse("message.user", 5, """{"message_id":"u","content":"天気は\n[file:audio/wav workspace/user/files/voice_note.wav]",$here}""")?.text)
         assertNull(parse("message.assistant", 5, """{"message_id":"a","content":"は","display_text_ready":false,$here}"""))
         assertNull(parse("message.assistant", 5, """{"message_id":"a","content":"は","is_thread":true,$here}"""))
         assertNull(parse("delta.text_append", 5, """{"message_id":"a","text":"は",$here}"""))

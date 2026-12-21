@@ -6,7 +6,7 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-data class ChatMessage(val text: String, val atMs: Long, val id: String = "") {
+data class ChatMessage(val text: String, val atMs: Long, val id: String = "", val fromUser: Boolean = false) {
     /** The time, with the date unless the message is from today. */
     fun timeLabel(now: LocalDateTime = LocalDateTime.now()): String {
         val at = LocalDateTime.ofInstant(Instant.ofEpochMilli(atMs), ZoneId.systemDefault())

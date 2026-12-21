@@ -16,6 +16,9 @@ object TalkLog {
     private const val MAX_LINES = 60
     private const val MAX_TEXT = 2_400
 
+    /** Muse adds the file of a voice note to its words. */
+    private val ATTACHED_SOUND = Regex("""\s*\[file:audio/[^\]]*]""")
+
     /** Null when [event] is not a finished line said to or by [deviceId]. */
     fun parse(event: JSONObject, deviceId: String?): TalkLine? {
         val payload = event.optJSONObject("payload") ?: return null
@@ -28,7 +31,8 @@ object TalkLog {
         val device = payload.optJSONObject("chat_context")?.opt("device_id") as? String
         if (device == null || device != deviceId) return null
         val id = (payload.opt("message_id") as? String)?.removePrefix("assistant-msg-") ?: return null
-        val text = (payload.opt("display_text") as? String ?: payload.opt("content") as? String).orEmpty().trim()
+        val text = (payload.opt("display_text") as? String ?: payload.opt("content") as? String).orEmpty()
+            .replace(ATTACHED_SOUND, "").trim()
         val at = event.optLong("ts_ms", 0L)
         return if (text.isEmpty() || at <= 0) null else TalkLine(id, fromUser, text.take(MAX_TEXT), at)
     }

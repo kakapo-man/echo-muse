@@ -28,6 +28,7 @@ import jp.nuits.echomuse.service.ShownImage
 import jp.nuits.echomuse.protocol.BrowserTask
 import jp.nuits.echomuse.protocol.TalkRow
 import jp.nuits.echomuse.protocol.SharedItem
+import jp.nuits.echomuse.protocol.MessageLog
 import jp.nuits.echomuse.protocol.SharedEntry
 import jp.nuits.echomuse.protocol.TalkLog
 import jp.nuits.echomuse.protocol.TalkLine
@@ -81,6 +82,7 @@ import jp.nuits.echomuse.service.EchoMuseService
 import jp.nuits.echomuse.service.EchoMuseUiState
 import jp.nuits.echomuse.service.ErrorSeverity
 import jp.nuits.echomuse.service.ScreenStage
+import jp.nuits.echomuse.service.VoiceNoteState
 import jp.nuits.echomuse.skills.AppSkillExecutor
 import jp.nuits.echomuse.skills.DisplayCard
 import jp.nuits.echomuse.wakeword.WakeSensitivity
@@ -304,6 +306,7 @@ class MainActivity : Activity() {
     // Standby views
     private lateinit var micState: TextView
     private lateinit var talk: TextView
+    private lateinit var noteButton: TextView
     private lateinit var walk: StandbyMotion
     private lateinit var clockTextView: TextView
     private lateinit var dateTextView: TextView
@@ -459,11 +462,17 @@ class MainActivity : Activity() {
         messageBadge.visibility = if (st.unreadMessages > 0) View.VISIBLE else View.GONE
         messageBadge.text = st.unreadMessages.toString()
         messageBadge.contentDescription = "新着${st.unreadMessages}件"
-        val message = st.chatMessages.firstOrNull()
+        val message = MessageLog.chat(st.chatMessages, st.talk).firstOrNull()
+        val note = st.voiceNote
         val text = when {
             st.approvalPending -> "許可待ちがあります。スマホの Muse アプリで確認してください"
-            message != null -> message.timeLabel() + "  " + message.text.replace(Regex("\\s+"), " ")
-            else -> "${st.museName} からの新着はありません"
+            note == VoiceNoteState.RECORDING -> "● 聞いています\n話し終わると送ります\nここを押すと取り消し"
+            note == VoiceNoteState.SENDING -> "送っています…"
+            note == VoiceNoteState.WAITING && message?.fromUser != true -> "送りました。返事を待っています…"
+            note == VoiceNoteState.NOTHING_HEARD -> "声が聞こえませんでした"
+            note == VoiceNoteState.FAILED -> "送れませんでした。もう一度お願いします"
+            message != null -> (if (message.fromUser) "あなた  " else "") + message.timeLabel() + "  " + message.text.replace(Regex("\\s+"), " ")
+            else -> "${st.museName} との会話がここに残ります"
         }
         if (messageView.text.toString() == text) return
         messageView.text = text
@@ -885,18 +894,24 @@ class MainActivity : Activity() {
         }
         standbyPrimaryCard.addView(standbyPrimaryTitle, MATCH_PARENT, MATCH_PARENT)
         // The talk label sits on the lower edge of the portrait and moves with it.
-        talk = label("", 21, true).apply {
+        talk = label("", 19, true).apply {
+            isSingleLine = true
             setTextColor(ink)
             setOnClickListener { standbyPrimaryCard.performClick() }
         }
-        portrait.place(talk, 34, 286, 260, 52)
+        portrait.place(talk, 0, 286, 206, 52)
+        noteButton = label("", 19, true).apply { setOnClickListener { EchoMuseRuntime.toggleVoiceNote() } }
+        portrait.place(noteButton, 214, 286, 114, 52)
         messageView = label("", 21).apply {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             setPadding(18, 6, 18, 6)
             maxLines = 3
             ellipsize = android.text.TextUtils.TruncateAt.END
             setLineSpacing(3f, 1f)
-            setOnClickListener { EchoMuseRuntime.openChatMessages() }
+            setOnClickListener {
+                if (EchoMuseRuntime.state.value.voiceNote == VoiceNoteState.RECORDING) EchoMuseRuntime.cancelVoiceNote()
+                else EchoMuseRuntime.openChatMessages()
+            }
         }
         portrait.place(messageView, 0, 350, 328, 108)
         messageBadge = label("", 15, true).apply {
@@ -1323,9 +1338,22 @@ class MainActivity : Activity() {
             ErrorSeverity.NETWORK_WARNING -> "再接続"
             else -> if (blocked) "上のボタンでマイクをON" else "タップして話す"
         }
+        val recording = st.voiceNote == VoiceNoteState.RECORDING
+        val noteText = if (recording) "今すぐ送る" else "声で送る"
+        val noteUsable = st.errorSeverity == ErrorSeverity.NONE && !blocked
+        noteButton.visibility = if (noteUsable) View.VISIBLE else View.GONE
+        (talk.layoutParams as FrameLayout.LayoutParams).let {
+            val width = if (noteUsable) 206 else 328
+            if (it.width != width) { it.width = width; talk.layoutParams = it }
+        }
+        if (noteButton.text != noteText) {
+            noteButton.text = noteText
+            noteButton.background = roundedBg(if (recording) 0xFFFF949A.toInt() else 0xFF2B3A6B.toInt(), 30f)
+            noteButton.setTextColor(if (recording) ink else Color.WHITE)
+        }
         if (talk.text != action) {
             talk.text = action
-            val inset = if (blocked || st.errorSeverity != ErrorSeverity.NONE) 0 else 34
+            val inset = if (blocked || st.errorSeverity != ErrorSeverity.NONE) 0 else 14
             talk.setPadding(inset, 0, inset, 0)
             talk.background = roundedBg(if (blocked) 0xFF39415F.toInt() else mint, 30f)
             talk.setTextColor(if (blocked) Color.WHITE else ink)
