@@ -290,7 +290,9 @@ class MainActivity : Activity() {
     private lateinit var browserSpinner: ProgressBar
     private lateinit var browserOpen: TextView
     private lateinit var browserText: TextView
-    private lateinit var imageView: ImageView
+    private lateinit var imageView: PictureView
+    private lateinit var imageClose: View
+    private lateinit var imageZoom: TextView
     private lateinit var imageCaption: TextView
     private lateinit var messageBadge: TextView
     private var lastStandby: EchoMuseUiState? = null
@@ -817,9 +819,12 @@ class MainActivity : Activity() {
         imagePanel = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             visibility = View.GONE
-            contentDescription = "画像を閉じる"
-            setOnClickListener { EchoMuseRuntime.state.value.image?.let { EchoMuseRuntime.closeImage(it.id) } }
-            imageView = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+            isClickable = true // nothing behind it is touched
+            imageView = PictureView(context) { enlarged ->
+                val name = if (enlarged) "全体" else "拡大"
+                if (imageZoom.text.toString() != name) imageZoom.text = name
+                imageCaption.alpha = if (enlarged) 0f else 1f // it would cover what is read
+            }
             addView(imageView, MATCH_PARENT, MATCH_PARENT)
             documentPanel = buildDocumentPanel()
             addView(documentPanel, MATCH_PARENT, MATCH_PARENT)
@@ -833,6 +838,15 @@ class MainActivity : Activity() {
                 FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = 22 },
             )
         }
+        imageClose = roundButton(R.drawable.ic_close, "画像を閉じる") {
+            EchoMuseRuntime.state.value.image?.let { EchoMuseRuntime.closeImage(it.id) }
+        }.apply { background = roundedBg(0xE62B3A6B.toInt(), 32f); setPadding(19, 0, 19, 0) }
+        imagePanel.place(imageClose, 880, 16, 64, 64)
+        imageZoom = label("拡大", 19, true).apply {
+            background = roundedBg(0xE62B3A6B.toInt(), 32f)
+            setOnClickListener { imageView.toggleZoom() }
+        }
+        imagePanel.place(imageZoom, 868, 96, 76, 64)
         rootFrame.addView(imagePanel, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         rootFrame.addView(settingsOverlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         rootFrame.addView(perimeterView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -1393,7 +1407,9 @@ class MainActivity : Activity() {
     private fun renderImage(image: ShownImage?) {
         renderedImage = image
         val document = image?.document
-        imageView.setImageBitmap(image?.bitmap)
+        imageView.show(image?.bitmap, image?.id ?: 0L)
+        imageClose.visibility = if (document == null) View.VISIBLE else View.GONE
+        imageZoom.visibility = imageClose.visibility
         imageCaption.text = image?.caption
         imageCaption.visibility = if (image?.caption.isNullOrEmpty()) View.GONE else View.VISIBLE
         documentPanel.visibility = if (document == null) View.GONE else View.VISIBLE

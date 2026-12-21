@@ -167,11 +167,11 @@ object AppSkills {
             timeoutMs = ASK_TIMEOUT_MS,
         ),
         DISPLAY_SHOW_IMAGE to spec(
-            "Show a picture full screen (960x480, landscape fits best) on the Echo Show 5. Save it as JPEG, PNG or WebP under 8 MB on your machine first and pass its path. A tap closes it.",
+            "Show a picture full screen (960x480, landscape fits best) on the Echo Show 5. Save it as JPEG, PNG or WebP under 8 MB on your machine first and pass its path. The user can zoom, scroll and close it.",
             required = mapOf("path" to prop("string", "Path of the picture file on your machine")),
             optional = mapOf(
                 "caption" to prop("string", "Short text under the picture"),
-                "duration_ms" to prop("integer", "Close after 1000-3600000 ms; omit to keep it until tapped"),
+                "duration_ms" to prop("integer", "Close after 1000-3600000 ms; omit to keep it until closed"),
             ),
             timeoutMs = 60_000,
         ),

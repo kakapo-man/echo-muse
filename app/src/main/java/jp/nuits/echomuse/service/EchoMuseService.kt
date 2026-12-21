@@ -539,9 +539,12 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         if (options.outWidth <= 0 || options.outHeight <= 0) return null
         options.inJustDecodeBounds = false
         options.inSampleSize = 1
-        while (options.outWidth / (options.inSampleSize * 2) >= 960 || options.outHeight / (options.inSampleSize * 2) >= 960) {
-            options.inSampleSize *= 2
-        }
+        val w = options.outWidth
+        val h = options.outHeight
+        // A long page stays as wide as the screen, to be read by scrolling. 4096: the largest the graphics chip surely draws.
+        var s = 1
+        while ((w / (s * 2) >= 960 && h / (s * 2) >= 480) || maxOf(w, h) / s > 4096 || w.toLong() * h / (s * s) > 8_000_000L) s *= 2
+        options.inSampleSize = s
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     }
 

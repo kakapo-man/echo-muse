@@ -38,7 +38,7 @@ README は Windows 前提（`gradlew.bat`, `pwsh`）だが、ここでは **WSL�
 | `display.home` | Muse の画面に戻って | 既存の `wakeDisplayAndBringToFront()` |
 | `display.show` | 買い物リストを画面に出して | 文章と一覧のカード（`DisplayCard`）。ユーザーが閉じるまで表示 |
 | `display.ask` | 画面のボタンで選ばせて | 2〜4個のボタン。最大60秒待って `{answered, choice}` を返す。Muse 本体の送信許可の代わりにはならない |
-| `display.show_image` | 猫の絵を描いて Echo に出して | Muse のパソコン上の画像を `GET /fs/raw/<path>`（`protocol/VmFiles.kt`）で受け取り全画面表示。タップか `duration_ms` で閉じる |
+| `display.show_image` | 猫の絵を描いて Echo に出して | Muse のパソコン上の画像を `GET /fs/raw/<path>`（`protocol/VmFiles.kt`）で受け取り全画面表示。✕か `duration_ms` で閉じる |
 | （命令ではない）`delta.presentation` | 猫の絵を描いて | Muse が元から持つ「画面に見せる」合図。`/chat/subscribe` で届く。`kind=image` は `image_path` を全画面表示、ほかの種類は `fallback_text` をカードで出す。頼んだ機器（`chat_context.device_id`）がこの Echo の時だけ。ログは `presentation kind=…` |
 | `document.show` | スライドを作って見せて | PDF・xlsx・docx・csv・txt・md を全画面で開く（20MB まで）。右に ▲▼・PDF・印刷のボタン |
 | `voice.configure` | 音量を半分に / もう少し大きく | 声と音楽で共通の音量（15段階）を 0〜100 で変える。`change` で増減、何も渡さなければ今の音量を返す。アラームの音量は別 |
@@ -53,6 +53,9 @@ README は Windows 前提（`gradlew.bat`, `pwsh`）だが、ここでは **WSL�
 Muse からのメッセージ（`protocol/ChatFeed.kt`, `ChatInbox.kt`）: `/chat/subscribe` を購読し、Muse が自発的に送ったものだけを出す。最新の1件を Muse の下のチャット欄に常に出し、右上の赤い印に新着の件数を出す。押すと最近50件の全文が開いて既読になる。つながるたびに `GET /chat/history?limit=100` で読み直すので、再起動や切断中の分も戻る（履歴は直近100件しか遡れないので、本文は `files/chat-messages.json` に50件まで残す。2026-12-21 にユーザーが了承。ペアリング解除で消す）。スマホで打った質問への返事は、部屋の人に見えるので出さない。判定は返信先 ID、なければ直前90秒以内にユーザーの発言があるか。予約の知らせは `metadata.message_kind=scheduled_delivery`（通話中に頼むと `voice_call_id` も付くので先に判定）、通話で話した言葉は `source` が `runtime.voice…`。`agent.status` の `needs_approval` と `approvals.snapshot` で許可待ちも出す。本物での動作はユーザーが確認済み（ログ `EchoMuse` に `chat message` / `chat answer` と出る。本文は記録しない）。見本を出す: 上の ACTION_RUN_SKILL で name=`chat.event`、params にイベントの JSON。
 
 待機画面の「声で送る」（`audio/VoiceNote.kt`, `protocol/ChatSend.kt`, `EchoMuseService.toggleVoiceNote`）: 通話を始めずに頼む。押して話し、約2秒黙るか「今すぐ送る」で（録音中は左のボタンが「取り消し」になる）、録音（最大30秒）を `POST /chat/stream` に音声メモとして送る。文字起こしは Muse 側（SDK によると `/api/voice/dictation` は今は動いていない）。返事は文字だけで、声は出ない。返事のイベントには機器名が付かず、`ChatInbox` では「Muse からのメッセージ」として届く（2026-12-21 に実機で確認）。チャット欄と一覧には、Muse からのメッセージと、この Echo での会話の両方を並べる（`MessageLog.chat`）。会話は `files/talk-lines.json` に60件まで残し、ペアリング解除で消す。マイクを使わない試験: 24kHz の WAV を `files/voice-note-test.wav` に置き、上の ACTION_RUN_SKILL で name=`chat.voice_file`（本物の Muse に送られる）。
+
+画像の全画面表示（`ui/PictureView.kt`）: 指で動かし、「拡大／全体」ボタン・2本指・2回押しで大きさを変え、✕で閉じる（前はどこを触っても閉じ、滑らせただけで消えた）。縦が横の1.6倍より長い画像は、横幅いっぱいで先頭から見せる。
+Echo に入れ直す前に、記録の `call phase` を見て通話中でないことを確かめる（入れ直すと通話が切れる）。
 
 画面の部品の決まり（2026-12-21、ユーザーの指摘）: 押せるものだけを、塗りつぶした丸いボタンにする（緑 `mint`＝主な操作、紺 `0xFF2B3A6B`＝ふつう、赤＝終了）。状態は背景も縁もない色つきの文字。お知らせの枠は角を小さく（8px）する。
 通話が自動で切れるまで: 黙って30秒は「話してください」のまま、そのあと5秒の秒読み（ユーザーの希望。`CallSilenceTimer`）。待つ間もマイクの音は Muse に送られる。
