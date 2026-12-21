@@ -510,8 +510,15 @@ class MainActivity : Activity() {
 
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         if (card.body.isNotEmpty()) content.addView(line(card.body, 21), MATCH_PARENT, WRAP_CONTENT)
-        card.items.forEach { item ->
-            content.addView(line("•  $item", 22).apply { setPadding(0, 9, 0, 9) }, MATCH_PARENT, WRAP_CONTENT)
+        card.items.forEachIndexed { index, item ->
+            val link = card.links[index]
+            val row = line(if (link == null) "•  $item" else "▶  $item", 22)
+            if (link == null) row.setPadding(0, 9, 0, 9) else {
+                row.setPadding(16, 12, 16, 12)
+                row.background = roundedBg(0xFF2B3A6B.toInt(), 16f)
+                row.setOnClickListener { EchoMuseRuntime.openShared(link) }
+            }
+            content.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { if (link != null) setMargins(0, 6, 0, 6) })
         }
         cardPanel.addView(
             ScrollView(this).apply { addView(content, MATCH_PARENT, WRAP_CONTENT) },

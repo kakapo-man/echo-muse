@@ -60,8 +60,12 @@ import jp.nuits.echomuse.audio.AndroidMic24kCapture
 import jp.nuits.echomuse.audio.AndroidPcm24kTrack
 import jp.nuits.echomuse.audio.EarconPlayer
 import jp.nuits.echomuse.ble.AndroidBlePairingServer
+import android.widget.Toast
+import kotlinx.coroutines.withContext
 import jp.nuits.echomuse.audio.SoundPlayer
 import jp.nuits.echomuse.protocol.MuseActivity
+import jp.nuits.echomuse.protocol.SharedItem
+import jp.nuits.echomuse.protocol.SharedLog
 import jp.nuits.echomuse.protocol.VmFiles
 import jp.nuits.echomuse.protocol.ChatFeed
 import jp.nuits.echomuse.protocol.ChatInbox
@@ -318,6 +322,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             if (appContext == null) {
                 appContext = ctx
                 store = GadgetStateStore(File(ctx.filesDir, "musegadget"))
+                sharedLog = SharedLog(File(ctx.filesDir, "shared-items.json"))
                 weatherRepository = WeatherRepository(File(ctx.filesDir, "weather-place.json"))
                 val videoCall = uiPrefs(ctx).getBoolean(PREF_VIDEO_CALL, false)
                 _state.update { it.copy(videoCallEnabled = videoCall) }
@@ -391,9 +396,12 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         override fun weatherUrl(): String = weatherPageUrl()
 
         override fun showImage(path: String, caption: String, seconds: Int?): String? =
-            runBlocking { showVmImage(path, caption, seconds) }
+            runBlocking { showVmImage(path, caption, seconds) }.also { if (it == null) remember(SharedItem.Kind.IMAGE, path, caption) }
 
-        override fun playSound(path: String): String? = runBlocking { playVmSound(path) }
+        override fun playSound(path: String, title: String): String? =
+            runBlocking { playVmSound(path) }.also { if (it == null) remember(SharedItem.Kind.SOUND, path, title) }
+
+        override fun videoPlayed(videoId: String, title: String) = remember(SharedItem.Kind.VIDEO, videoId, title)
 
         override fun stopSound() {
             soundPlayer?.stop()
@@ -415,8 +423,40 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     }
 
+    private var sharedLog: SharedLog? = null
+
+    private fun remember(kind: SharedItem.Kind, ref: String, title: String, atMs: Long = System.currentTimeMillis()) {
+        sharedLog?.add(_state.value.pairedOwnerKey, listOf(SharedItem(kind, ref, title, atMs)))
+    }
+
+    /** Shows or plays something from the history again. A second tap stops a sound. */
+    fun openShared(item: SharedItem) {
+        if (item.kind == SharedItem.Kind.SOUND && soundPlayer?.isPlaying == true) {
+            soundPlayer?.stop()
+            return
+        }
+        scope.launch {
+            val problem = when (item.kind) {
+                SharedItem.Kind.IMAGE -> showVmImage(item.ref, item.title, null)
+                SharedItem.Kind.SOUND -> playVmSound(item.ref)
+                SharedItem.Kind.VIDEO -> try {
+                    appSkillExecutor()?.openVideo(item.ref)
+                    null
+                } catch (e: Exception) {
+                    e.javaClass.simpleName
+                }
+            }
+            Log.i(TAG, "history ${item.kind} -> ${problem ?: "ok"}")
+            if (problem != null) withContext(Dispatchers.Main) {
+                val reason = if (problem == "no file at this path") "Muse 側のファイルがなくなっています" else "開けませんでした。少し待って、もう一度押してください"
+                appContext?.let { Toast.makeText(it, reason, Toast.LENGTH_LONG).show() }
+            }
+        }
+    }
+
     private suspend fun present(p: ChatInbox.Update.Presentation) {
         if (p.imagePath != null) {
+            remember(SharedItem.Kind.IMAGE, p.imagePath, p.title, p.atMs)
             showVmImage(p.imagePath, p.title, null)?.let { Log.w(TAG, "picture not shown: $it") }
         } else if (p.text.isNotEmpty()) {
             skillHost.showCard(DisplayCard(p.title.ifEmpty { _state.value.museName }, sanitizeDisplayText(p.text)))
@@ -563,8 +603,11 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
     private suspend fun loadChatHistory(session: LinkSession, ownerKey: String) {
         try {
             val events = ChatFeed.history(session)
-            val messages = synchronized(chatInbox) { events.mapNotNull { chatInbox.feed(it, 0L) } }
-                .filterIsInstance<ChatInbox.Update.Message>().map { it.message }
+            val updates = synchronized(chatInbox) { events.mapNotNull { chatInbox.feed(it, 0L) } }
+            val messages = updates.filterIsInstance<ChatInbox.Update.Message>().map { it.message }
+            sharedLog?.add(ownerKey, updates.filterIsInstance<ChatInbox.Update.Presentation>().mapNotNull { p ->
+                p.imagePath?.takeIf { p.fromHere == true }?.let { SharedItem(SharedItem.Kind.IMAGE, it, p.title, p.atMs) }
+            })
             Log.i(TAG, "chat history: ${events.size} events, ${messages.size} new messages")
             // The first history ever is old news.
             val firstTime = appContext?.let { !uiPrefs(it).contains(PREF_CHAT_READ_AT) } ?: false
@@ -577,15 +620,27 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         }
     }
 
-    /** Lists the latest messages in full on a card and marks them as read. */
+    /** Lists the latest messages in full, with pictures, sounds and videos to open again, and marks them as read. */
     fun openChatMessages() {
         _state.value.chatMessages.firstOrNull()?.let { markChatRead(it.atMs) }
         val id = nextCardId.incrementAndGet()
+        val shared = sharedLog?.items(_state.value.pairedOwnerKey).orEmpty()
         _state.update { s ->
+            val rows = (s.chatMessages.map { it to null } + shared.map { ChatMessage(it.title.ifEmpty { "画像" }, it.atMs) to it })
+                .sortedByDescending { it.first.atMs }
             val card = DisplayCard(
-                title = "${s.museName} からのメッセージ",
-                body = if (s.chatMessages.isEmpty()) "まだありません" else "",
-                items = s.chatMessages.map { "${it.timeLabel()}\n${it.text}" },
+                title = "${s.museName} の履歴",
+                body = if (rows.isEmpty()) "まだありません" else "",
+                items = rows.map { (message, item) ->
+                    val action = when (item?.kind) {
+                        SharedItem.Kind.IMAGE -> "  画像を見る"
+                        SharedItem.Kind.SOUND -> "  音声を聞く"
+                        SharedItem.Kind.VIDEO -> "  YouTube で再生"
+                        null -> ""
+                    }
+                    "${message.timeLabel()}$action\n${message.text}"
+                },
+                links = rows.mapIndexedNotNull { i, (_, item) -> item?.let { i to it } }.toMap(),
                 id = id,
             )
             s.copy(unreadMessages = 0, card = card)
@@ -946,6 +1001,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         avatarSyncOwnerKey = ""
         val st = store
         st?.unpair()
+        sharedLog?.clear()
         if (st != null) {
             synchronized(pendingEndCallsLock) { prunePendingEndCallsLocked() }
             AvatarSync.reconcileAndLoadCache(st.dir) { st.loadPairing()?.ownerKey() ?: "" }

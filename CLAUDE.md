@@ -42,6 +42,7 @@ README は Windows 前提（`gradlew.bat`, `pwsh`）だが、ここでは **WSL�
 | （命令ではない）`delta.presentation` | 猫の絵を描いて | Muse が元から持つ「画面に見せる」合図。`/chat/subscribe` で届く。`kind=image` は `image_path` を全画面表示、ほかの種類は `fallback_text` をカードで出す。頼んだ機器（`chat_context.device_id`）がこの Echo の時だけ。ログは `presentation kind=…` |
 | `voice.configure` | 音量を半分に / もう少し大きく | 声と音楽で共通の音量（15段階）を 0〜100 で変える。`change` で増減、何も渡さなければ今の音量を返す。アラームの音量は別 |
 | `sound.play` | 「ご飯だよ」と声で流して | Muse のパソコン上の音声（4MB・60秒まで）を `audio/SoundPlayer.kt` で鳴らす。鳴る間は音楽を小さくし、通話中はマイクに無音を送る（自分の音を聞き取らないため）。`media.control` の stop で止まる |
+| （画面の操作）履歴 | チャット欄を押す | メッセージに加え、出した画像・鳴らした音声・YouTube の曲を30件まで並べ、押すともう一度開く。`protocol/SharedLog.kt` が `files/shared-items.json` に題名と場所だけ保存（中身は Muse 側から取り直すので、そちらで消えると開けない）。ペアリング解除で消す |
 | `music.play` | Apple Music で〇〇 / Amazon Music で〇〇 | サービス名を言われた時だけ使う（既定は軽い `youtube.play`）。Apple: iTunes Search API で曲を探しリンクで開く（再生は1タップ）。Amazon: `playFromSearch` で自動再生 |
 | `weather.set_place` | 天気を名古屋市にして | 省略時は IP アドレスから現在地を推定 |
 | `weather.open` | 天気を詳しく見せて | Yahoo!天気アプリ（`jp.co.yahoo.android.weather.type1`）があればそれ、なければ市のページ |

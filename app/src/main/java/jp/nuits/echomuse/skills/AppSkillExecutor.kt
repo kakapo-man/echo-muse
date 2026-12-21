@@ -33,8 +33,11 @@ interface SkillHost {
     fun showImage(path: String, caption: String, seconds: Int?): String?
 
     /** Null when the sound is about to play, otherwise why it is not. */
-    fun playSound(path: String): String?
+    fun playSound(path: String, title: String): String?
     fun stopSound()
+
+    /** Lets the user play the video again from the history. */
+    fun videoPlayed(videoId: String, title: String)
 }
 
 /**
@@ -101,7 +104,7 @@ class AppSkillExecutor(
             ok(JSONObject().put("note", "Stopwatch screen is open; the user taps Start."))
         }
         is SkillAction.PlayYouTube -> playYouTube(action.query)
-        is SkillAction.PlaySound -> host.playSound(action.path)?.let { fail("failed: $it") } ?: ok()
+        is SkillAction.PlaySound -> host.playSound(action.path, action.title)?.let { fail("failed: $it") } ?: ok()
         is SkillAction.Volume -> volume(action)
         is SkillAction.Media -> {
             if (action.command == MediaCommand.STOP || action.command == MediaCommand.PAUSE) host.stopSound()
@@ -159,11 +162,14 @@ class AppSkillExecutor(
             resp.body?.string().orEmpty()
         }
         val hit = YouTubeSearch.firstHit(html) ?: return fail("failed: no video found for that search")
-        musicPlayer.closeOthers(keep = null)
-        start(Intent(Intent.ACTION_VIEW, Uri.parse(YouTubeSearch.watchUrl(hit.videoId))).apply {
-            setPackage(NEWPIPE_PACKAGE)
-        })
+        openVideo(hit.videoId)
+        host.videoPlayed(hit.videoId, hit.title)
         return ok(JSONObject().put("title", hit.title).put("video_id", hit.videoId))
+    }
+
+    fun openVideo(videoId: String) {
+        musicPlayer.closeOthers(keep = null)
+        start(Intent(Intent.ACTION_VIEW, Uri.parse(YouTubeSearch.watchUrl(videoId))).apply { setPackage(NEWPIPE_PACKAGE) })
     }
 
     private fun openAppleMusic(query: String): JSONObject {

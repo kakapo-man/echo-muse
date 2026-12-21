@@ -1,5 +1,6 @@
 package jp.nuits.echomuse.skills
 
+import jp.nuits.echomuse.protocol.SharedItem
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -28,7 +29,7 @@ sealed interface SkillAction {
 
     /** [path] is a file on Muse's own machine; [seconds] is null until the user closes it. */
     data class ShowImage(val path: String, val caption: String, val seconds: Int?) : SkillAction
-    data class PlaySound(val path: String) : SkillAction
+    data class PlaySound(val path: String, val title: String) : SkillAction
 
     /** At most one is given, in percent; with neither the volume is only reported. */
     data class Volume(val percent: Int?, val change: Int?) : SkillAction
@@ -41,6 +42,8 @@ data class DisplayCard(
     val body: String = "",
     val items: List<String> = emptyList(),
     val choices: List<String> = emptyList(),
+    /** Items, by index, that open something when tapped. */
+    val links: Map<Int, SharedItem> = emptyMap(),
     val id: Long = 0L,
 )
 
@@ -184,6 +187,7 @@ object AppSkills {
         SOUND_PLAY to spec(
             "Play a sound file saved on your machine on the speaker, e.g. a chime or spoken announcement you made. MP3, WAV, OGG or M4A, under 4 MB, cut at 60 s. Not for songs: use youtube.play. Success means it is about to play.",
             required = mapOf("path" to prop("string", "Path of the file on your machine, e.g. workspace/chime.mp3")),
+            optional = mapOf("title" to prop("string", "Short name; the user can replay the sound from a list")),
             timeoutMs = 60_000,
         ),
         VOICE_CONFIGURE to spec(
@@ -280,7 +284,7 @@ object AppSkills {
         SOUND_PLAY -> {
             val path = params.optString("path", "").trim()
             if (path.trim('/').isEmpty() || path.length > MAX_PATH) ParseResult.Invalid("path must be 1 to $MAX_PATH characters")
-            else ParseResult.Ok(SkillAction.PlaySound(path))
+            else ParseResult.Ok(SkillAction.PlaySound(path, cleanText(params.optString("title", ""), MAX_TITLE).ifEmpty { path.substringAfterLast('/') }))
         }
         VOICE_CONFIGURE -> {
             val volume = intParam(params, "volume")

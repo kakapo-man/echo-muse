@@ -109,7 +109,8 @@ class AppSkillsTest {
 
     @Test
     fun soundNeedsPath() {
-        assertEquals(ParseResult.Ok(SkillAction.PlaySound("workspace/a.mp3")), parse("sound.play", """{"path":"workspace/a.mp3"}"""))
+        assertEquals(ParseResult.Ok(SkillAction.PlaySound("workspace/a.mp3", "a.mp3")), parse("sound.play", """{"path":"workspace/a.mp3"}"""))
+        assertEquals(ParseResult.Ok(SkillAction.PlaySound("a.mp3", "ご飯")), parse("sound.play", """{"path":"a.mp3","title":"ご飯"}"""))
         invalid("sound.play", "{}")
     }
 

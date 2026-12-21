@@ -58,7 +58,7 @@ class ChatInboxTest {
         fun event(id: String, more: String) = JSONObject(
             """{"event":"delta.presentation","payload":{"id":"$id","kind":"image","display_text":"猫の絵","image_path":"workspace/a.webp","fallback_text":"![猫]"$more}}""",
         )
-        fun shown(fromHere: Boolean?) = Update.Presentation("image", "猫の絵", "workspace/a.webp", "![猫]", fromHere)
+        fun shown(fromHere: Boolean?) = Update.Presentation("image", "猫の絵", "workspace/a.webp", "![猫]", fromHere, 0)
         assertNull(here.feed(event("w1", ""","data":{"images":[{"missing":true}]}"""), 0))
         assertEquals(shown(true), here.feed(event("w1", ""","chat_context":{"device_id":"echo"}"""), 0))
         assertNull(here.feed(event("w1", ""","chat_context":{"device_id":"echo"}"""), 0))

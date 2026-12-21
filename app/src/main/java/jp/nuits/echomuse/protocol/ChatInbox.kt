@@ -35,7 +35,7 @@ class ChatInbox(private val deviceId: () -> String? = { null }) {
          * Something Muse shows beside its words, such as a picture it made: [imagePath] on Muse's machine, or [text]
          * for a kind this app cannot draw. [fromHere] is null when the event does not say which device asked.
          */
-        data class Presentation(val kind: String, val title: String, val imagePath: String?, val text: String, val fromHere: Boolean?) : Update
+        data class Presentation(val kind: String, val title: String, val imagePath: String?, val text: String, val fromHere: Boolean?, val atMs: Long) : Update
 
         /** An answer, reported without its text so the choice can be checked in the log. */
         data object Answer : Update
@@ -70,6 +70,7 @@ class ChatInbox(private val deviceId: () -> String? = { null }) {
                     imagePath = payload.text("image_path")?.ifEmpty { null },
                     text = payload.text("fallback_text").orEmpty().trim().take(MAX_TEXT),
                     fromHere = asker?.let { it == deviceId() },
+                    atMs = event.optLong("ts_ms", 0L).takeIf { it > 0 } ?: nowMs,
                 )
             }
             "message.user" -> {
