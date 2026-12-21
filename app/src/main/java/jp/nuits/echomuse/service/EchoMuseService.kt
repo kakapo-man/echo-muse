@@ -67,6 +67,7 @@ import android.widget.Toast
 import kotlinx.coroutines.withContext
 import jp.nuits.echomuse.audio.SoundPlayer
 import jp.nuits.echomuse.protocol.BrowserTask
+import jp.nuits.echomuse.protocol.MessageLog
 import jp.nuits.echomuse.protocol.MuseActivity
 import jp.nuits.echomuse.protocol.SharedEntry
 import jp.nuits.echomuse.protocol.SharedItem
@@ -341,6 +342,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             if (appContext == null) {
                 appContext = ctx
                 store = GadgetStateStore(File(ctx.filesDir, "musegadget"))
+                messageLog = MessageLog(File(ctx.filesDir, "chat-messages.json"))
                 sharedLog = SharedLog(File(ctx.filesDir, "shared-items.json"))
                 weatherRepository = WeatherRepository(File(ctx.filesDir, "weather-place.json"))
                 val videoCall = uiPrefs(ctx).getBoolean(PREF_VIDEO_CALL, false)
@@ -348,6 +350,9 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             }
         }
         refreshStateFromDisk()
+        _state.value.pairedOwnerKey.let { owner ->
+            if (_state.value.chatMessages.isEmpty()) addChatMessages(messageLog?.load(owner).orEmpty(), owner)
+        }
         ensureBackgroundLoops()
     }
 
@@ -548,6 +553,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
     private const val MAX_PDF_PAGES = 5
 
     private var sharedLog: SharedLog? = null
+    private var messageLog: MessageLog? = null
 
     @Volatile
     private var activeSilenceTimer: CallSilenceTimer? = null
@@ -803,7 +809,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         }
     }
 
-    private const val MAX_CHAT_MESSAGES = 20
+    private const val MAX_CHAT_MESSAGES = 50
 
     /** Messages newer than the last time the list was opened count as unread. */
     private fun addChatMessages(messages: List<ChatMessage>, ownerKey: String?) {
@@ -811,8 +817,12 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         val readAt = appContext?.let { uiPrefs(it).getLong(PREF_CHAT_READ_AT, 0L) } ?: 0L
         _state.update { s ->
             if (ownerKey != null && s.pairedOwnerKey != ownerKey) return@update s
-            val all = (shown + s.chatMessages).sortedByDescending { it.atMs }.take(MAX_CHAT_MESSAGES)
+            val all = MessageLog.merge(s.chatMessages, shown, MAX_CHAT_MESSAGES)
             s.copy(chatMessages = all, unreadMessages = all.count { it.atMs > readAt })
+        }
+        // Without an owner it is a sample from adb.
+        if (ownerKey != null && shown.isNotEmpty()) {
+            _state.value.takeIf { it.pairedOwnerKey == ownerKey }?.let { messageLog?.save(ownerKey, it.chatMessages) }
         }
     }
 
@@ -1222,6 +1232,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         val st = store
         st?.unpair()
         sharedLog?.clear()
+        messageLog?.clear()
         thumbDir()?.deleteRecursively()
         if (st != null) {
             synchronized(pendingEndCallsLock) { prunePendingEndCallsLocked() }

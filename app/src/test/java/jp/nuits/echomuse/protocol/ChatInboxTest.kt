@@ -16,7 +16,7 @@ class ChatInboxTest {
     fun unpromptedMessageIsShownOnce() {
         assertNull(feed("delta.text_append", """{"message_id":"r1","text":"荷物が"}"""))
         assertNull(feed("delta.text_append", """{"message_id":"r1","text":"届きます"}"""))
-        assertEquals(Update.Message(ChatMessage("荷物が届きます", 1_000_000)), feed("delta.message_done", """{"message_id":"r1"}"""))
+        assertEquals(Update.Message(ChatMessage("荷物が届きます", 1_000_000, "r1")), feed("delta.message_done", """{"message_id":"r1"}"""))
         assertNull(feed("message.assistant", """{"id":"assistant-msg-r1","display_text":"荷物が届きます"}"""))
     }
 
@@ -26,7 +26,7 @@ class ChatInboxTest {
         assertEquals(Update.Answer, feed("message.assistant", """{"id":"assistant-msg-r1","reply_to_message_id":"u1","display_text":"答え"}""", 9_000_000))
         assertEquals(Update.Answer, feed("message.assistant", """{"id":"r2","reply_to_message_id":"r1","display_text":"続き"}""", 9_000_000))
         assertEquals(Update.Answer, feed("message.assistant", """{"id":"r3","display_text":"すぐ後"}""", 1_030_000))
-        assertEquals(Update.Message(ChatMessage("後で", 1_200_000)), feed("message.assistant", """{"id":"r4","display_text":"後で"}""", 1_200_000))
+        assertEquals(Update.Message(ChatMessage("後で", 1_200_000, "r4")), feed("message.assistant", """{"id":"r4","display_text":"後で"}""", 1_200_000))
     }
 
     @Test
@@ -42,7 +42,7 @@ class ChatInboxTest {
         )
         val events = ChatFeed.parseHistory("""{"ok":true,"result":{"chat_events":[${rows.joinToString(",")}]}}""")
         val updates = events.mapNotNull { inbox.feed(it, 0) }
-        assertEquals(listOf(Update.Message(ChatMessage("お知らせ", 900_000)), Update.Answer, Update.Message(ChatMessage("5分たちました", 1_020_000), scheduled = true), Update.Answer), updates)
+        assertEquals(listOf(Update.Message(ChatMessage("お知らせ", 900_000, "c")), Update.Answer, Update.Message(ChatMessage("5分たちました", 1_020_000, "e"), scheduled = true), Update.Answer), updates)
         assertEquals(emptyList<Update>(), events.mapNotNull { inbox.feed(it, 0) })
         assertEquals(emptyList<JSONObject>(), ChatFeed.parseHistory("""{"ok":false}"""))
     }

@@ -6,7 +6,7 @@ README は Windows 前提（`gradlew.bat`, `pwsh`）だが、ここでは **WSL�
 
 ## 今の状態（2026-12-21 時点）
 - Echo は LineageOS 化・アプリ導入・Muse ペアリングまで完了し、音声会話できる（元記事の手順1〜4は完了）。
-- ブランチ `kakapo-man/app-skills`（`kakapo-man/wsl-setup` から分岐）で、Muse から Echo の他アプリを操作する「スキル」を追加中。コミット済み・**未 push**。main は upstream と同じ。
+- ブランチ `kakapo-man/app-skills`（`kakapo-man/wsl-setup` から分岐）で、Muse から Echo の他アプリを操作する「スキル」を追加中。fork（公開リポジトリ）に push 済み（2026-12-21、以後の push もユーザーに確認してから）。main は upstream と同じ。
 - 追加したスキルは実機に入れてあり、ユーザーが「すべてできている」と確認済み（2026-12-21）。
 - ユーザーにお願い中: NewPipe の設定 →「動作」→ 優先する「開く」アクションを「バックグラウンドプレイヤー」（推奨）か「動画プレイヤー」に変える。未設定だと動画を開くたびに再生方法を選ぶ画面で止まる。
 
@@ -49,7 +49,7 @@ README は Windows 前提（`gradlew.bat`, `pwsh`）だが、ここでは **WSL�
 
 再生中の曲（`ui/NowPlaying.kt`）: 待機画面の天気の下に、曲名・アーティスト・ジャケット・前/停止/次のボタンを出す。全アプリと Bluetooth（iPhone）の MediaSession を読むので「通知へのアクセス」が必要。一時停止から約2分で消える。Muse のメモは同じ場所に優先して出る。天気は常に表示。
 
-Muse からのメッセージ（`protocol/ChatFeed.kt`, `ChatInbox.kt`）: `/chat/subscribe` を購読し、Muse が自発的に送ったものだけを出す。最新の1件を Muse の下のチャット欄に常に出し、右上の赤い印に新着の件数を出す。押すと最近20件の全文が開いて既読になる。つながるたびに `GET /chat/history?limit=100` で読み直すので、再起動や切断中の分も戻る（保存するのは既読の時刻 `chat_read_at` だけ。本文は保存しない）。スマホで打った質問への返事は、部屋の人に見えるので出さない。判定は返信先 ID、なければ直前90秒以内にユーザーの発言があるか。予約の知らせは `metadata.message_kind=scheduled_delivery`（通話中に頼むと `voice_call_id` も付くので先に判定）、通話で話した言葉は `source` が `runtime.voice…`。`agent.status` の `needs_approval` と `approvals.snapshot` で許可待ちも出す。本物での動作はユーザーが確認済み（ログ `EchoMuse` に `chat message` / `chat answer` と出る。本文は記録しない）。見本を出す: 上の ACTION_RUN_SKILL で name=`chat.event`、params にイベントの JSON。
+Muse からのメッセージ（`protocol/ChatFeed.kt`, `ChatInbox.kt`）: `/chat/subscribe` を購読し、Muse が自発的に送ったものだけを出す。最新の1件を Muse の下のチャット欄に常に出し、右上の赤い印に新着の件数を出す。押すと最近50件の全文が開いて既読になる。つながるたびに `GET /chat/history?limit=100` で読み直すので、再起動や切断中の分も戻る（履歴は直近100件しか遡れないので、本文は `files/chat-messages.json` に50件まで残す。2026-12-21 にユーザーが了承。ペアリング解除で消す）。スマホで打った質問への返事は、部屋の人に見えるので出さない。判定は返信先 ID、なければ直前90秒以内にユーザーの発言があるか。予約の知らせは `metadata.message_kind=scheduled_delivery`（通話中に頼むと `voice_call_id` も付くので先に判定）、通話で話した言葉は `source` が `runtime.voice…`。`agent.status` の `needs_approval` と `approvals.snapshot` で許可待ちも出す。本物での動作はユーザーが確認済み（ログ `EchoMuse` に `chat message` / `chat answer` と出る。本文は記録しない）。見本を出す: 上の ACTION_RUN_SKILL で name=`chat.event`、params にイベントの JSON。
 
 検索中の表示（`EchoMuseService.followBrowser`, `MainActivity.renderBrowser`）: Muse が自分のパソコンのブラウザを使うと、`delta.presentation` の `kind=browser_task`（SDK の説明にはない。2026-12-21 に実機で確認）が同じ id のまま何度も届く。`version` は変わらないので、新しいかどうかは `updated_at_ms` で見る。「検索中・何手目・ページ名」だけを出し、「見る」を押した時だけ `latest_screenshot.url`（`sandbox://` を取れば `/fs/raw` で読める JPEG）を全画面にする（ユーザーの希望）。機器名が入っていないので、直前のユーザーの発言がこの Echo からの時だけ出す。6秒新しい知らせがなければ履歴から読み直す。
 作業中の通話（`EchoMuseUiState.workingHere`）: この Echo から頼んだ検索や `agent.status` の作業が続く間は、話し終わっても紫の枠と作業中の動きのままにし、無言による自動終了も数えない（通話全体の上限5分は変わらない）。`hatch.voice.turn_settled` の `async_handoffs_pending` は返事待ちの意味もあるので使わない。ログは `activity …` と `browser task …`。`kind=file` の PDF は先頭5ページを縦に並べて全画面で読める。

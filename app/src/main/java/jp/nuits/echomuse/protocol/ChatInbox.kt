@@ -6,7 +6,7 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-data class ChatMessage(val text: String, val atMs: Long) {
+data class ChatMessage(val text: String, val atMs: Long, val id: String = "") {
     /** The time, with the date unless the message is from today. */
     fun timeLabel(now: LocalDateTime = LocalDateTime.now()): String {
         val at = LocalDateTime.ofInstant(Instant.ofEpochMilli(atMs), ZoneId.systemDefault())
@@ -118,7 +118,7 @@ class ChatInbox(private val deviceId: () -> String? = { null }) {
                 drafts.remove(id)
                 // A reminder asked for in a call still names that call, so it is recognised first.
                 if (payload.optJSONObject("metadata")?.text("message_kind") == "scheduled_delivery") {
-                    return Update.Message(ChatMessage(text.take(MAX_TEXT), at), scheduled = true)
+                    return Update.Message(ChatMessage(text.take(MAX_TEXT), at, id), scheduled = true)
                 }
                 // Muse's words in a voice call were already heard.
                 if (payload.text("source").orEmpty().startsWith("runtime.voice")) return Update.Answer
@@ -129,7 +129,7 @@ class ChatInbox(private val deviceId: () -> String? = { null }) {
                     answered.addBounded(id) // a follow-up names the first part as its parent
                     Update.Answer
                 } else {
-                    Update.Message(ChatMessage(text.take(MAX_TEXT), at))
+                    Update.Message(ChatMessage(text.take(MAX_TEXT), at, id))
                 }
             }
             else -> null
