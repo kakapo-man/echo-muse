@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -281,6 +282,8 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             if (appContext == null) {
                 appContext = ctx
                 store = GadgetStateStore(File(ctx.filesDir, "musegadget"))
+                val videoCall = uiPrefs(ctx).getBoolean(PREF_VIDEO_CALL, false)
+                _state.update { it.copy(videoCallEnabled = videoCall) }
             }
         }
         refreshStateFromDisk()
@@ -305,8 +308,12 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
     }
 
     fun toggleVideoCallMode() {
-        _state.update { it.copy(videoCallEnabled = !it.videoCallEnabled) }
+        val enabled = _state.updateAndGet { it.copy(videoCallEnabled = !it.videoCallEnabled) }.videoCallEnabled
+        appContext?.let { uiPrefs(it).edit().putBoolean(PREF_VIDEO_CALL, enabled).apply() }
     }
+
+    private const val PREF_VIDEO_CALL = "video_call"
+    private fun uiPrefs(ctx: Context) = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE)
 
     internal fun attachStoreForTest(testStore: GadgetStateStore?, initialState: EchoMuseUiState? = null) {
         linkStopDeferred?.complete(Unit)
