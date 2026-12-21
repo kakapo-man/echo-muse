@@ -22,6 +22,12 @@ import android.graphics.SurfaceTexture
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaPlayer
+import jp.nuits.echomuse.protocol.TalkLog
+import jp.nuits.echomuse.protocol.TalkLine
+import jp.nuits.echomuse.protocol.ChatMessage
+import android.text.style.ForegroundColorSpan
+import android.text.Spanned
+import android.text.SpannableStringBuilder
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -300,6 +306,7 @@ class MainActivity : Activity() {
     private lateinit var stageVisualizer: StageVisualizerView
     private lateinit var captionScrollView: ScrollView
     private lateinit var captionTextView: TextView
+    private lateinit var pastTalkView: TextView
     private lateinit var jumpLatestBtn: TextView
     private lateinit var bargeInBtn: TextView
     private lateinit var callName: TextView
@@ -337,7 +344,8 @@ class MainActivity : Activity() {
 
     private var userScrolledUp = false
     private var lastAutoScrollResetJob: Job? = null
-    private var lastRenderedTranscript = ""
+    private var renderedPast: List<TalkLine>? = null
+    private var renderedCurrent: List<TalkLine>? = null
 
     companion object {
         private val TIME_FMT = DateTimeFormatter.ofPattern("HH:mm")
@@ -942,17 +950,27 @@ class MainActivity : Activity() {
             setOnTouchListener { _, ev ->
                 if (ev.action == MotionEvent.ACTION_MOVE || ev.action == MotionEvent.ACTION_DOWN) {
                     userScrolledUp = true
+                    EchoMuseRuntime.keepCallOpen()
                     jumpLatestBtn.visibility = View.VISIBLE
                     scheduleAutoScrollResume()
                 }
                 false
             }
+            val lines = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            pastTalkView = TextView(context).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
+                setLineSpacing(dp(4).toFloat(), 1.1f)
+                setTextColor(0xFFA9B4D0.toInt())
+                setPadding(0, 0, 0, 16)
+            }
+            lines.addView(pastTalkView, MATCH_PARENT, WRAP_CONTENT)
             captionTextView = TextView(context).apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
                 setLineSpacing(dp(6).toFloat(), 1.15f)
                 setTextColor(0xFFFFFFFF.toInt())
             }
-            addView(captionTextView, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            lines.addView(captionTextView, MATCH_PARENT, WRAP_CONTENT)
+            addView(lines, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         place(captionScrollView, 484, 146, 436, 220)
         jumpLatestBtn = TextView(context).apply {
@@ -1145,7 +1163,7 @@ class MainActivity : Activity() {
     private fun scheduleAutoScrollResume() {
         lastAutoScrollResetJob?.cancel()
         lastAutoScrollResetJob = uiScope.launch {
-            delay(4000L)
+            delay(15_000L)
             userScrolledUp = false
             jumpLatestBtn.visibility = View.GONE
             captionScrollView.post { captionScrollView.fullScroll(View.FOCUS_DOWN) }
@@ -1342,15 +1360,33 @@ class MainActivity : Activity() {
         val visualize = !live && !still && clip == null
         stageVisualizer.visibility = if (visualize) View.VISIBLE else View.GONE
         if (visualize) stageVisualizer.updateState(st.callPhase, st.micRms)
-        val transcript = st.transcriptText.ifBlank {
-            if (st.callPhase == CallPhase.LISTENING) "どうぞ、お話しください。" else ""
+        val past = TalkLog.before(st.talk, st.callStartedAtMs)
+        val current = TalkLog.current(st.talk, st.callLines, st.callStartedAtMs).ifEmpty {
+            if (st.callPhase == CallPhase.LISTENING) listOf(TalkLine("", false, "どうぞ、お話しください。", 0L)) else emptyList()
         }
-        if (transcript != lastRenderedTranscript) {
-            lastRenderedTranscript = transcript
-            captionTextView.text = transcript
+        if (past != renderedPast || current != renderedCurrent) {
+            if (past != renderedPast) pastTalkView.text = talkText(past, times = true)
+            pastTalkView.visibility = if (past.isEmpty()) View.GONE else View.VISIBLE
+            captionTextView.text = talkText(current, times = false)
+            renderedPast = past
+            renderedCurrent = current
             if (!userScrolledUp) captionScrollView.post { captionScrollView.fullScroll(View.FOCUS_DOWN) }
         }
         bargeInBtn.visibility = if (st.callPhase == CallPhase.SPEAKING) View.VISIBLE else View.GONE
+    }
+
+    /** The user's words are green. With [times], a pause of 10 minutes or more begins with the time. */
+    private fun talkText(lines: List<TalkLine>, times: Boolean) = SpannableStringBuilder().apply {
+        var before = 0L
+        lines.forEach { line ->
+            if (isNotEmpty()) append("\n")
+            if (times && line.atMs - before >= 600_000L) {
+                append("― ${ChatMessage(line.text, line.atMs).timeLabel()} ―\n")
+            }
+            before = line.atMs
+            if (line.fromUser) append("あなた： ${line.text}", ForegroundColorSpan(mint), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            else append(line.text)
+        }
     }
 
     private fun renderSetup(st: EchoMuseUiState) {

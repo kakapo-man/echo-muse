@@ -318,14 +318,14 @@ class RequestGatesTest {
         assertFalse(EchoMuseRuntime.state.value.isPaired)
         assertEquals(ErrorSeverity.AUTH_REQUIRED, EchoMuseRuntime.state.value.errorSeverity)
         assertEquals("", EchoMuseRuntime.state.value.pinnedNotice)
-        assertEquals("", EchoMuseRuntime.state.value.transcriptText)
+        assertEquals(emptyList<TalkLine>(), EchoMuseRuntime.state.value.callLines)
         assertEquals("Muse", EchoMuseRuntime.state.value.museName)
 
         EchoMuseRuntime.executeDeviceCommand("display.card", JSONObject().put("text", "second owner card"))
         assertEquals("second owner card", EchoMuseRuntime.state.value.pinnedNotice)
         EchoMuseRuntime.unpairDevice()
         assertEquals("", EchoMuseRuntime.state.value.pinnedNotice)
-        assertEquals("", EchoMuseRuntime.state.value.transcriptText)
+        assertEquals(emptyList<TalkLine>(), EchoMuseRuntime.state.value.callLines)
     }
 
     @Test
@@ -882,7 +882,8 @@ class RequestGatesTest {
                         linkConnected = true,
                         linkStatusText = "Name-A 接続済み",
                         pinnedNotice = "A notice",
-                        transcriptText = "A transcript",
+                        callLines = listOf(TalkLine("", false, "A transcript", 1L)),
+                        talk = listOf(TalkLine("a", true, "A words", 1L)),
                         avatarAssets = assetsA,
                     ),
                 )
@@ -899,7 +900,8 @@ class RequestGatesTest {
                 assertFalse(afterPairB.linkConnected)
                 assertEquals("Muse 接続待機中", afterPairB.linkStatusText)
                 assertEquals("", afterPairB.pinnedNotice)
-                assertEquals("", afterPairB.transcriptText)
+                assertEquals(emptyList<TalkLine>(), afterPairB.callLines)
+                assertEquals(emptyList<TalkLine>(), afterPairB.talk)
                 assertFalse(afterPairB.avatarAssets.hasAnyMedia)
                 assertFalse(java.io.File(dir, "avatar/idle.mp4").exists())
 

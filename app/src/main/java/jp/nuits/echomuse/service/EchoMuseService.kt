@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -66,6 +67,8 @@ import jp.nuits.echomuse.audio.SoundPlayer
 import jp.nuits.echomuse.protocol.MuseActivity
 import jp.nuits.echomuse.protocol.SharedItem
 import jp.nuits.echomuse.protocol.SharedLog
+import jp.nuits.echomuse.protocol.TalkLine
+import jp.nuits.echomuse.protocol.TalkLog
 import jp.nuits.echomuse.protocol.VmFiles
 import jp.nuits.echomuse.protocol.ChatFeed
 import jp.nuits.echomuse.protocol.ChatInbox
@@ -150,7 +153,11 @@ data class EchoMuseUiState(
     val micRms: Int = 0,
     val lastWakeScore: Float = 0f,
     val callPhase: CallPhase = CallPhase.IDLE,
-    val transcriptText: String = "",
+    /** What Muse has said in the running call, as it says it. */
+    val callLines: List<TalkLine> = emptyList(),
+    val callStartedAtMs: Long = 0L,
+    /** What was said here, also before this call. */
+    val talk: List<TalkLine> = emptyList(),
     val hangupSeconds: Int = 0,
     val pinnedNotice: String = "",
     /** Newest first, kept until the app restarts. The first [unreadMessages] have not been opened yet. */
@@ -425,6 +432,37 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 
     private var sharedLog: SharedLog? = null
 
+    @Volatile
+    private var activeSilenceTimer: CallSilenceTimer? = null
+
+    /** The user touches the call screen, e.g. to read back: do not hang up yet. */
+    fun keepCallOpen() {
+        activeSilenceTimer?.speech()
+    }
+
+    private fun addTalk(events: List<JSONObject>, ownerKey: String) {
+        val device = store?.loadPairing()?.nodeId
+        val lines = events.mapNotNull { TalkLog.parse(it, device) }.map { it.copy(text = sanitizeDisplayText(it.text)) }
+        if (lines.isEmpty()) return
+        if (events.size == 1) Log.i(TAG, "talk line, user=${lines[0].fromUser}")
+        _state.update { if (it.pairedOwnerKey == ownerKey) it.copy(talk = TalkLog.merge(it.talk, lines)) else it }
+    }
+
+    private var talkReloadJob: Job? = null
+
+    /** The stored rows of a call are complete only after it. */
+    private fun ensureTalkReload() {
+        if (talkReloadJob?.isActive == true) return
+        talkReloadJob = scope.launch {
+            state.map { it.callPhase == CallPhase.IDLE }.distinctUntilChanged().drop(1).collectLatest { ended ->
+                if (!ended) return@collectLatest
+                delay(2_000L)
+                val link = activeControlLink.get()?.takeIf { it.session.isReadyAndOpen } ?: return@collectLatest
+                loadChatHistory(link.session, link.ownerKey)
+            }
+        }
+    }
+
     private fun remember(kind: SharedItem.Kind, ref: String, title: String, atMs: Long = System.currentTimeMillis()) {
         sharedLog?.add(_state.value.pairedOwnerKey, listOf(SharedItem(kind, ref, title, atMs)))
     }
@@ -554,6 +592,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
     private val chatInbox = ChatInbox { store?.loadPairing()?.nodeId }
 
     private fun handleChatEvent(event: JSONObject, ownerKey: String?) {
+        if (ownerKey != null) addTalk(listOf(event), ownerKey)
         val update = synchronized(chatInbox) { chatInbox.feed(event, System.currentTimeMillis()) } ?: return
         when (update) {
             is ChatInbox.Update.Approval -> _state.update {
@@ -603,6 +642,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
     private suspend fun loadChatHistory(session: LinkSession, ownerKey: String) {
         try {
             val events = ChatFeed.history(session)
+            addTalk(events, ownerKey)
             val updates = synchronized(chatInbox) { events.mapNotNull { chatInbox.feed(it, 0L) } }
             val messages = updates.filterIsInstance<ChatInbox.Update.Message>().map { it.message }
             sharedLog?.add(ownerKey, updates.filterIsInstance<ChatInbox.Update.Presentation>().mapNotNull { p ->
@@ -756,7 +796,8 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 unreadMessages = if (sameOwner) prev.unreadMessages else 0,
                 approvalPending = sameOwner && prev.approvalPending,
                 activity = if (sameOwner) prev.activity else null,
-                transcriptText = if (sameOwner) prev.transcriptText else "",
+                callLines = if (sameOwner) prev.callLines else emptyList(),
+                talk = if (sameOwner) prev.talk else emptyList(),
                 linkStatusText = if (pairing == null) {
                     "未ペアリング"
                 } else if (effectiveConnected) {
@@ -1028,7 +1069,8 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 unreadMessages = 0,
                 approvalPending = false,
                 activity = null,
-                transcriptText = "",
+                callLines = emptyList(),
+                talk = emptyList(),
                 setupOverrideStep = 2,
             )
         }
@@ -1060,13 +1102,15 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             "speaking" -> _state.update {
                 it.copy(
                     callPhase = CallPhase.SPEAKING,
-                    transcriptText = "おはようございます。今日の東京は晴れで最高気温は14度です。午前10時から設計レビューの予定が入っています。準備しておきたい資料や確認事項はありますか？",
+                    callLines = listOf(TalkLine("", false, "おはようございます。今日の東京は晴れで最高気温は14度です。午前10時から設計レビューの予定が入っています。準備しておきたい資料や確認事項はありますか？", System.currentTimeMillis())),
+                    callStartedAtMs = System.currentTimeMillis(),
                 )
             }
             "listening" -> _state.update {
                 it.copy(
                     callPhase = CallPhase.LISTENING,
-                    transcriptText = "",
+                    callLines = emptyList(),
+                    callStartedAtMs = System.currentTimeMillis(),
                     micRms = 1100,
                 )
             }
@@ -1076,7 +1120,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     it.copy(
                         callPhase = CallPhase.IDLE,
                         hangupSeconds = 0,
-                        transcriptText = "",
+                        callLines = emptyList(),
                         setupOverrideStep = null,
                         errorSeverity = ErrorSeverity.NONE,
                         errorMessage = "",
@@ -1137,7 +1181,8 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 s.copy(
                     callPhase = CallPhase.CONNECTING,
                     hangupSeconds = 0,
-                    transcriptText = "",
+                    callLines = emptyList(),
+                    callStartedAtMs = System.currentTimeMillis(),
                     liveVideoActive = false,
                     videoTransport = "",
                     errorSeverity = ErrorSeverity.NONE,
@@ -1341,7 +1386,14 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     }
                 }
                 var activeRespId: String? = null
-                val transcriptBuilder = StringBuilder()
+                val captions = ArrayList<TalkLine>()
+                fun showCaptions() {
+                    val now = captions.toList()
+                    _state.update { s ->
+                        if (isCallGenActive(callGen) && s.callPhase != CallPhase.IDLE) s.copy(callLines = now) else s // the phase follows the sound
+                    }
+                }
+                activeSilenceTimer = silenceTimer
                 var readyReceived = false
 
                 fun buildCall(session: LinkSession, usedPrewarmed: Boolean): RealtimeVoiceCall =
@@ -1380,31 +1432,21 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                                 }
                                 is VoiceCallEvent.TranscriptDelta -> {
                                     val cleaned = sanitizeDisplayText(ev.text)
-                                    if (ev.responseId != activeRespId) {
+                                    if (ev.responseId != activeRespId || captions.isEmpty()) {
                                         activeRespId = ev.responseId
-                                        if (transcriptBuilder.isNotEmpty()) transcriptBuilder.append("\n\n")
+                                        captions.add(TalkLine("", false, "", System.currentTimeMillis()))
                                     }
-                                    transcriptBuilder.append(cleaned)
-                                    silenceTimer.reply(transcriptBuilder.takeLast(32).toString())
-                                    val textNow = transcriptBuilder.toString().takeLast(2400)
-                                    _state.update { s ->
-                                        if (isCallGenActive(callGen) && s.callPhase != CallPhase.IDLE) {
-                                            s.copy(transcriptText = textNow) // the phase follows the sound
-                                        } else s
-                                    }
+                                    val line = captions.last().let { it.copy(text = it.text + cleaned) }
+                                    captions[captions.lastIndex] = line
+                                    silenceTimer.reply(line.text.takeLast(32))
+                                    showCaptions()
                                 }
                                 is VoiceCallEvent.TranscriptDone -> {
                                     val cleaned = sanitizeDisplayText(ev.text)
                                     if (cleaned.isNotEmpty()) {
                                         silenceTimer.reply(cleaned)
-                                        if (transcriptBuilder.isEmpty()) {
-                                            transcriptBuilder.append(cleaned)
-                                        }
-                                        _state.update { s ->
-                                            if (isCallGenActive(callGen) && s.callPhase != CallPhase.IDLE) {
-                                                s.copy(transcriptText = transcriptBuilder.toString().takeLast(2400))
-                                            } else s
-                                        }
+                                        if (captions.isEmpty()) captions.add(TalkLine("", false, cleaned, System.currentTimeMillis()))
+                                        showCaptions()
                                     }
                                 }
                                 is VoiceCallEvent.AudioLevel -> {
@@ -1835,6 +1877,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         ensureAvatarSyncLoop()
         ensureWeatherLoop()
         ensureChatFeedLoop()
+        ensureTalkReload()
         if (_state.value.hasMicPermission) {
             ensureAudioLoop()
         }
@@ -2117,7 +2160,8 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 unreadMessages = if (sameOwner) prev.unreadMessages else 0,
                 approvalPending = sameOwner && prev.approvalPending,
                 activity = if (sameOwner) prev.activity else null,
-                    transcriptText = if (sameOwner) prev.transcriptText else "",
+                    callLines = if (sameOwner) prev.callLines else emptyList(),
+                talk = if (sameOwner) prev.talk else emptyList(),
                     errorSeverity = ErrorSeverity.NONE,
                     errorMessage = "",
                 )
@@ -2344,7 +2388,8 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 unreadMessages = 0,
                 approvalPending = false,
                 activity = null,
-                transcriptText = "",
+                callLines = emptyList(),
+                talk = emptyList(),
                 setupOverrideStep = if (s.hasSdkToken) 2 else 1,
                 errorSeverity = ErrorSeverity.AUTH_REQUIRED,
                 pairingStatusText = message,
