@@ -1097,7 +1097,7 @@ class MainActivity : Activity() {
         stageVisualizer = StageVisualizerView(context).apply { background = orb }
         callBodyFrame.addView(stageVisualizer, MATCH_PARENT, MATCH_PARENT)
         callStatus = CallStatusView(context)
-        place(callStatus, 372, 14, 560, 54)
+        place(callStatus, 372, 17, WRAP_CONTENT, 40)
         captionScrollView = ScrollView(context).apply {
             setPadding(0, 6, 0, 6)
             isVerticalScrollBarEnabled = true
@@ -1584,11 +1584,11 @@ class MainActivity : Activity() {
         callStatus.show(when {
             st.callPhase == CallPhase.CONNECTING -> CallStatus(SKY, null, "つないでいます", "少しお待ちください")
             st.callPhase == CallPhase.WAKING_VM -> CallStatus(SKY, null, "Muse を起こしています", "5〜15秒かかります")
-            st.callPhase == CallPhase.THINKING -> CallStatus(VIOLET, null, if (st.composing) "返事を書いています" else "考えています", "少しお待ちください")
+            st.callPhase == CallPhase.THINKING -> CallStatus(VIOLET, null, if (st.composing) "返事を書いています" else "考えています", "")
             st.callPhase == CallPhase.SPEAKING -> CallStatus(GREEN, R.drawable.ic_sound, if (st.callVoice == CallVoice.ON) "Muse が話しています" else "Muse が答えています", "")
             st.hardwareMicMuted -> CallStatus(RED, R.drawable.ic_muted, "マイクが OFF です", "上のボタンで ON")
             countdown -> CallStatus(AMBER, R.drawable.ic_mic, "あと${st.hangupSeconds}秒で終了", "話すと続きます")
-            else -> CallStatus(CYAN, R.drawable.ic_mic, "話してください", if (st.workingHere) "作業も続けています" else "聞いています", listening = true)
+            else -> CallStatus(CYAN, R.drawable.ic_mic, "話してください", if (st.workingHere) "作業も続けています" else "", listening = true)
         }, st.micRms)
         // Keep the surface attached while waiting for the first live frame.
         val live = st.videoCallEnabled && st.liveVideoActive

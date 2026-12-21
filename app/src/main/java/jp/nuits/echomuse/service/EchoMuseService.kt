@@ -1578,6 +1578,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     callStartedAtMs = System.currentTimeMillis(),
                 )
             }
+            "thinking" -> _state.update { it.copy(callPhase = CallPhase.THINKING, callLines = emptyList()) }
             "listening" -> _state.update {
                 it.copy(
                     callPhase = CallPhase.LISTENING,

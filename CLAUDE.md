@@ -54,7 +54,7 @@ Muse からのメッセージ（`protocol/ChatFeed.kt`, `ChatInbox.kt`）: `/cha
 
 待機画面の「声で送る」（`audio/VoiceNote.kt`, `protocol/ChatSend.kt`, `EchoMuseService.toggleVoiceNote`）: 通話を始めずに頼む。押して話し、約2秒黙るか「今すぐ送る」で（録音中は左のボタンが「取り消し」になる）、録音（最大30秒）を `POST /chat/stream` に音声メモとして送る。文字起こしは Muse 側（SDK によると `/api/voice/dictation` は今は動いていない）。返事は文字だけで、声は出ない。返事のイベントには機器名が付かず、`ChatInbox` では「Muse からのメッセージ」として届く（2026-12-21 に実機で確認）。チャット欄と一覧には、Muse からのメッセージと、この Echo での会話の両方を並べる（`MessageLog.chat`）。会話は `files/talk-lines.json` に60件まで残し、ペアリング解除で消す。マイクを使わない試験: 24kHz の WAV を `files/voice-note-test.wav` に置き、上の ACTION_RUN_SKILL で name=`chat.voice_file`（本物の Muse に送られる）。
 
-通話の状態（`ui/CallStatusView.kt`）: 右上の色つきの帯1か所だけで示し、画面の枠と同じ色にする。水色＝話してよい（声に合わせて棒が動く）、紫＝待つ、緑＝Muse が話す、黄＝もうすぐ切れる、赤＝マイク OFF。Muse の頭の上の枠は、検索など中身のある作業の時だけ出す。
+通話の状態（`ui/CallStatusView.kt`）: 右上の小さな透明のチップ1か所だけで示し、文字と縁を画面の枠と同じ色にする（大きい・濃い・くるくる回る印は、ユーザーの希望でやめた）。水色＝話してよい（声に合わせて棒が動く）、紫＝待つ、緑＝Muse が話す、黄＝もうすぐ切れる、赤＝マイク OFF。Muse の頭の上の枠は、検索など中身のある作業の時だけ出す。
 「考えています」が消えない不具合（2026-12-21 修正、`protocol/TurnTracker.kt`）: Muse は発言の終わりを全部は名指しで知らせない。残りなし（`async_handoffs_pending`=0）の合図で古い発言も終わりにする（SDK の `voice_call.py` の `_follow_work` と同じ）。念のため20秒何も届かなければあきらめる。調べる時はログの `voice turn_…` と `call phase …`。
 
 通話の答え方（`CallVoice`, `EchoMuseRuntime.setCallVoice`）は3つ。通話画面の左上のボタンを押すたびに切り替わり、設定でも選べ、次の通話でも続く。「声あり」。「声なし」＝音量だけ0にして流し続けるので、字幕の進み方は同じ。「サイレント」＝音声は捨て（再生を待たずに次を話せる）、返事は `protocol/CallCaptions.kt` が書き終わりまで隠して全文を一度に出し、読む時間のぶん無言で切れるまでを延ばす。声あり以外では通話の合図音も鳴らさない。`sound.play` と音楽は消さない。作った音声で通話を試す: `chat.voice_file` と同じ WAV を置き name=`call.voice_file`（試験中は部屋のマイクの音を送らない）。
