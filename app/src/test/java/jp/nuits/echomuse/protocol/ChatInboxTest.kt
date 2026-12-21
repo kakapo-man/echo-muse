@@ -48,8 +48,15 @@ class ChatInboxTest {
     @Test
     fun approvals() {
         assertEquals(Update.Approval(true), feed("approvals.snapshot", """{"pending_approvals":[{}],"recent_approvals":[]}"""))
-        assertEquals(Update.Approval(false), feed("agent.status", """{"activity_code":"online"}"""))
-        assertEquals(Update.Approval(true), feed("agent.status", """{"activity_code":"needs_approval"}"""))
+        assertEquals(Update.Status(false, null), feed("agent.status", """{"activity_code":"online","activity_text":"online"}"""))
+        assertEquals(Update.Status(true, null), feed("agent.status", """{"activity_code":"needs_approval"}"""))
+    }
+
+    @Test
+    fun activityWhileWorking() {
+        assertEquals(Update.Status(false, MuseActivity("working", "Searching weather")), feed("agent.status", """{"activity_code":"working","activity_text":"Searching weather"}"""))
+        assertEquals(Update.Status(false, MuseActivity("brand_new_code", "")), feed("agent.status", """{"activity_code":"brand_new_code"}"""))
+        assertNull(feed("agent.status", """{"activity_code":"working","is_thread":true}"""))
     }
 
     @Test

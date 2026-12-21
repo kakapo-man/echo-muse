@@ -58,6 +58,7 @@ import jp.nuits.echomuse.audio.AndroidMic24kCapture
 import jp.nuits.echomuse.audio.AndroidPcm24kTrack
 import jp.nuits.echomuse.audio.EarconPlayer
 import jp.nuits.echomuse.ble.AndroidBlePairingServer
+import jp.nuits.echomuse.protocol.MuseActivity
 import jp.nuits.echomuse.protocol.ChatFeed
 import jp.nuits.echomuse.protocol.ChatInbox
 import jp.nuits.echomuse.protocol.ChatMessage
@@ -145,6 +146,8 @@ data class EchoMuseUiState(
     val chatMessages: List<ChatMessage> = emptyList(),
     val unreadMessages: Int = 0,
     val approvalPending: Boolean = false,
+    /** Null while Muse is not working. */
+    val activity: MuseActivity? = null,
     val card: DisplayCard? = null,
     val cardAnswer: CardAnswer? = null,
     val weather: WeatherReport? = null,
@@ -410,7 +413,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     } catch (e: Exception) {
                         Log.w(TAG, "chat feed: ${e.message}")
                     }
-                    _state.update { it.copy(approvalPending = false) } // the next snapshot says it again
+                    _state.update { it.copy(approvalPending = false, activity = null) } // the next snapshot says it again
                 }
                 delay(5_000L)
             }
@@ -424,6 +427,13 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         when (update) {
             is ChatInbox.Update.Approval -> _state.update {
                 if (ownerKey != null && it.pairedOwnerKey != ownerKey) it else it.copy(approvalPending = update.pending)
+            }
+            is ChatInbox.Update.Status -> _state.update {
+                if (ownerKey != null && it.pairedOwnerKey != ownerKey) it
+                else it.copy(
+                    approvalPending = update.needsApproval,
+                    activity = update.activity?.let { a -> a.copy(text = sanitizeDisplayText(a.text).trim()) },
+                )
             }
             is ChatInbox.Update.Message -> {
                 // What Muse says in a call is already on the call screen.
@@ -565,6 +575,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 chatMessages = if (sameOwner) prev.chatMessages else emptyList(),
                 unreadMessages = if (sameOwner) prev.unreadMessages else 0,
                 approvalPending = sameOwner && prev.approvalPending,
+                activity = if (sameOwner) prev.activity else null,
                 transcriptText = if (sameOwner) prev.transcriptText else "",
                 linkStatusText = if (pairing == null) {
                     "未ペアリング"
@@ -834,6 +845,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 chatMessages = emptyList(),
                 unreadMessages = 0,
                 approvalPending = false,
+                activity = null,
                 transcriptText = "",
                 setupOverrideStep = 2,
             )
@@ -1918,6 +1930,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 chatMessages = if (sameOwner) prev.chatMessages else emptyList(),
                 unreadMessages = if (sameOwner) prev.unreadMessages else 0,
                 approvalPending = sameOwner && prev.approvalPending,
+                activity = if (sameOwner) prev.activity else null,
                     transcriptText = if (sameOwner) prev.transcriptText else "",
                     errorSeverity = ErrorSeverity.NONE,
                     errorMessage = "",
@@ -2139,6 +2152,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 chatMessages = emptyList(),
                 unreadMessages = 0,
                 approvalPending = false,
+                activity = null,
                 transcriptText = "",
                 setupOverrideStep = if (s.hasSdkToken) 2 else 1,
                 errorSeverity = ErrorSeverity.AUTH_REQUIRED,

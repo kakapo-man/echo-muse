@@ -17,6 +17,8 @@ data class AvatarAssets(
     val idleClip: File? = null,
     val wakingClip: File? = null,
     val workingClip: File? = null,
+    /** Clips not every Muse has, by their name in [AvatarSync.EXTRA_CLIPS]. */
+    val extraClips: Map<String, File> = emptyMap(),
     val stillVersion: Long = 0L,
     val idleVersion: Long = 0L,
     val ownerKey: String = "",
@@ -32,6 +34,10 @@ object AvatarSync {
     private const val RANGE_CHUNK_BYTES = 262_144 // 256 KiB per Range request (< 1 MiB Noise buffer cap)
     private const val MAX_STILL_BYTES = 4 * 1024 * 1024
     private const val MAX_CLIP_BYTES = 8 * 1024 * 1024
+    const val CLIP_MAKING = "making_something"
+    const val CLIP_LEVEL_UP = "milestone_level_up"
+    const val CLIP_CALL_IDLE = "call_idle"
+    internal val EXTRA_CLIPS = listOf(CLIP_MAKING, CLIP_LEVEL_UP, CLIP_CALL_IDLE)
     private val versionSeq = AtomicLong(0L)
     private val diskLock = Any()
     private val syncMutex = Mutex()
@@ -42,6 +48,7 @@ object AvatarSync {
         val idleUrl: String = "",
         val wakingUrl: String = "",
         val workingUrl: String = "",
+        val extraUrls: Map<String, String> = emptyMap(),
     )
 
     private fun avatarDir(baseDir: File): File = File(baseDir, "avatar")
@@ -84,6 +91,10 @@ object AvatarSync {
             if (stillVer > 0L || idleVer > 0L) {
                 versionSeq.updateAndGet { maxOf(it, stillVer, idleVer) }
             }
+            val extraUrls = json.optJSONObject("extra_urls")
+            val extras = EXTRA_CLIPS.mapNotNull { name ->
+                File(dir, "$name.mp4").takeIf { extraUrls?.has(name) == true && it.isFile && it.length() > 0L }?.let { name to it }
+            }.toMap()
             CachedState(
                 assets = AvatarAssets(
                     revision = rev,
@@ -91,6 +102,7 @@ object AvatarSync {
                     idleClip = idle,
                     wakingClip = waking,
                     workingClip = working,
+                    extraClips = extras,
                     stillVersion = stillVer,
                     idleVersion = idleVer,
                     ownerKey = ownerKey,
@@ -99,6 +111,7 @@ object AvatarSync {
                 idleUrl = if (idle != null) json.optString("idle_url", "") else "",
                 wakingUrl = if (waking != null) json.optString("waking_url", "") else "",
                 workingUrl = if (working != null) json.optString("working_url", "") else "",
+                extraUrls = extras.mapValues { extraUrls!!.optString(it.key) },
             )
         } catch (_: Exception) {
             CachedState()
@@ -271,6 +284,9 @@ object AvatarSync {
         val idleUrl = pickAppearanceUrl(videoVariants?.optJSONObject("idle"))
         val wakingUrl = pickAppearanceUrl(videoVariants?.optJSONObject("waking"))
         val workingUrl = pickAppearanceUrl(videoVariants?.optJSONObject("working"))
+        val extraUrls = EXTRA_CLIPS.associateWith { name ->
+            pickAppearanceUrl(if (name == CLIP_CALL_IDLE) avatar.optJSONObject("call_idle_videos") else videoVariants?.optJSONObject(name))
+        }
 
         if (revision != existing.revision || !existing.hasAnyMedia) {
             Log.i(
@@ -292,6 +308,8 @@ object AvatarSync {
         var savedIdleUrl = cached.idleUrl
         var savedWakingUrl = cached.wakingUrl
         var savedWorkingUrl = cached.workingUrl
+        val extraFiles = existing.extraClips.toMutableMap()
+        val savedExtraUrls = cached.extraUrls.toMutableMap()
         var anyUpdated = false
         var anyDownloadFailed = false
 
@@ -309,6 +327,7 @@ object AvatarSync {
                 .put("idle_url", if (idleFile != null) savedIdleUrl else "")
                 .put("waking_url", if (wakingFile != null) savedWakingUrl else "")
                 .put("working_url", if (workingFile != null) savedWorkingUrl else "")
+                .put("extra_urls", JSONObject(savedExtraUrls.toMap()))
                 .put("has_still", stillFile != null)
                 .put("has_idle", idleFile != null)
                 .put("has_waking", wakingFile != null)
@@ -362,6 +381,7 @@ object AvatarSync {
             cachedUrl: String,
             fileName: String,
             current: File?,
+            required: Boolean = true,
             onSaved: (File?, String, Boolean) -> Unit,
         ): Boolean {
             if (url == null) {
@@ -383,8 +403,13 @@ object AvatarSync {
             return synchronized(diskLock) {
                 if (!session.isOwned()) return@synchronized false
                 clearCacheUnlessOwnerLocked(baseDir, ownerKey)
-                if (bytes == null) {
+                if (bytes == null && required) {
                     anyDownloadFailed = true
+                } else if (bytes == null) {
+                    // An outdated extra clip goes away; the next sync asks for the missing file again.
+                    File(dir, fileName).delete()
+                    onSaved(null, "", current != null)
+                    if (current != null) writeManifestLocked(existing.revision)
                 } else {
                     dir.mkdirs()
                     val target = File(dir, fileName)
@@ -427,6 +452,17 @@ object AvatarSync {
             }
         ) return@withLock existing
 
+        for ((name, url) in extraUrls) {
+            val ok = syncClip(url, cached.extraUrls[name].orEmpty(), "$name.mp4", existing.extraClips[name], required = false) { file, savedUrl, changed ->
+                if (changed) {
+                    if (file == null) extraFiles.remove(name) else extraFiles[name] = file
+                    if (file == null) savedExtraUrls.remove(name) else savedExtraUrls[name] = savedUrl
+                    anyUpdated = true
+                }
+            }
+            if (!ok) return@withLock existing
+        }
+
         val persistedRevision = if (anyDownloadFailed) existing.revision else revision
         val finalAssets = synchronized(diskLock) {
             if (!session.isOwned()) return@withLock existing
@@ -453,6 +489,7 @@ object AvatarSync {
                 idleClip = idleFile,
                 wakingClip = wakingFile,
                 workingClip = workingFile,
+                extraClips = extraFiles.toMap(),
                 stillVersion = stillVersion,
                 idleVersion = idleVersion,
                 ownerKey = ownerKey,

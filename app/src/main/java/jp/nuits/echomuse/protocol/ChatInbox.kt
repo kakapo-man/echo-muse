@@ -14,6 +14,9 @@ data class ChatMessage(val text: String, val atMs: Long) {
     }
 }
 
+/** What Muse is doing now: its code, and the same in Muse's own words, possibly empty. */
+data class MuseActivity(val code: String, val text: String)
+
 /**
  * Picks what the standby screen shows from the main chat: messages Muse sends on its own, and whether
  * an approval waits in the Muse app. Answers to something the owner typed on the phone are left out,
@@ -23,6 +26,9 @@ class ChatInbox {
     sealed interface Update {
         data class Message(val message: ChatMessage) : Update
         data class Approval(val pending: Boolean) : Update
+
+        /** [activity] is null while Muse is not working. */
+        data class Status(val needsApproval: Boolean, val activity: MuseActivity?) : Update
 
         /** An answer, reported without its text so the choice can be checked in the log. */
         data object Answer : Update
@@ -40,7 +46,10 @@ class ChatInbox {
         return when (event.optString("event")) {
             "approvals.snapshot" -> payload.optJSONArray("pending_approvals")?.let { Update.Approval(it.length() > 0) }
             "agent.status" -> payload.optString("activity_code").takeIf { it.isNotEmpty() }
-                ?.let { Update.Approval(it == "needs_approval") }
+                ?.let { code ->
+                    val working = code !in RESTING_CODES
+                    Update.Status(code == "needs_approval", if (working) MuseActivity(code, payload.text("activity_text").orEmpty()) else null)
+                }
             "message.user" -> {
                 id(event, payload)?.let { answered.addBounded(it) }
                 lastUserAtMs = at
@@ -91,6 +100,8 @@ class ChatInbox {
     }
 
     private companion object {
+        /** Any other code, also one this app does not know, means Muse is working. */
+        val RESTING_CODES = setOf("online", "idle", "needs_approval", "out_of_credits")
         const val MAX_IDS = 256
         const val MAX_TEXT = 4_000
         const val ANSWER_MS = 90_000L

@@ -24,6 +24,7 @@ import android.graphics.drawable.GradientDrawable
 import android.media.MediaPlayer
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
@@ -37,6 +38,7 @@ import android.view.View
 import android.view.ViewOutlineProvider
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import kotlin.random.Random
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
@@ -56,7 +58,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import jp.nuits.echomuse.protocol.MuseActivity
 import jp.nuits.echomuse.protocol.AvatarAssets
+import jp.nuits.echomuse.protocol.AvatarSync
 import jp.nuits.echomuse.protocol.GadgetStateStore
 import jp.nuits.echomuse.service.CallPhase
 import jp.nuits.echomuse.service.EchoMuseRuntime
@@ -259,6 +263,11 @@ class MainActivity : Activity() {
     private lateinit var linkStatusView: TextView
     private lateinit var messageView: TextView
     private lateinit var messageBadge: TextView
+    private lateinit var activityView: TextView
+    private var lastStandby: EchoMuseUiState? = null
+    private var stretchUntil = 0L
+    private var nextStretch = 0L
+    private var celebrating = false
     private var renderedCardId: Long? = null
 
     // Mode containers
@@ -329,6 +338,7 @@ class MainActivity : Activity() {
         private val TIME_FMT = DateTimeFormatter.ofPattern("HH:mm")
         private val DATE_FMT = DateTimeFormatter.ofPattern("M月d日　EEEE", Locale.JAPANESE)
         private const val REQ_PERMISSIONS = 2001
+        private const val STRETCH_MS = 4_900L // the waking clip once
         private const val WEATHER_SHORT = 166
         private const val WEATHER_TALL = 268
     }
@@ -356,6 +366,9 @@ class MainActivity : Activity() {
                 walk.tick(standbyContainer.isShown && hasWindowFocus() && settingsOverlay.visibility != View.VISIBLE,
                     EchoMuseRuntime.state.value.nightDimEnabled)
                 weatherView.update(EchoMuseRuntime.state.value.weather, LocalDateTime.now())
+                if (resumed && standbyContainer.isShown && SystemClock.uptimeMillis() >= nextStretch) {
+                    renderState(EchoMuseRuntime.state.value)
+                }
                 delay(1000L)
             }
         }
@@ -426,6 +439,32 @@ class MainActivity : Activity() {
             if (st.approvalPending) ink else if (message == null) 0xFFB4C1DF.toInt() else Color.WHITE,
         )
     }
+
+    /** Muse at work while it works; a short clip, usually a stretch, when it finishes, when something new arrives, and now and then. */
+    private fun standbyClip(st: EchoMuseUiState): File? {
+        val now = SystemClock.uptimeMillis()
+        val before = lastStandby
+        lastStandby = st
+        if (nextStretch == 0L) nextStretch = now + Random.nextLong(120_000, 300_001)
+        val news = before != null && (st.unreadMessages > before.unreadMessages ||
+            (st.approvalPending && !before.approvalPending) || (st.activity == null && before.activity != null))
+        if (news || (now >= nextStretch && !st.nightDimEnabled)) {
+            stretchUntil = now + STRETCH_MS
+            // A thing Muse has made earns its star and cape.
+            celebrating = st.activity == null && before?.activity?.code == AvatarSync.CLIP_MAKING
+            nextStretch = now + Random.nextLong(120_000, 300_001)
+            standbyAvatarVideo.postDelayed({ if (resumed) renderState(EchoMuseRuntime.state.value) }, STRETCH_MS + 20)
+        }
+        val assets = st.avatarAssets
+        return when {
+            st.activity != null -> workClip(st.activity, assets)
+            now < stretchUntil -> assets.extraClips[AvatarSync.CLIP_LEVEL_UP].takeIf { celebrating } ?: assets.wakingClip
+            else -> null
+        } ?: assets.idleClip
+    }
+
+    private fun workClip(activity: MuseActivity?, assets: AvatarAssets): File? =
+        assets.extraClips[AvatarSync.CLIP_MAKING].takeIf { activity?.code == AvatarSync.CLIP_MAKING } ?: assets.workingClip
 
     /** The chart uses the whole column unless a song or a note needs the row below it. */
     private fun fitWeather() {
@@ -789,6 +828,16 @@ class MainActivity : Activity() {
             visibility = View.GONE
         }
         portrait.place(messageBadge, 304, 344, 28, 24)
+        activityView = label("", 17, true).apply {
+            background = roundedBg(0xFFFFD38A.toInt(), 17f)
+            setTextColor(ink)
+            setPadding(16, 0, 16, 0)
+            isSingleLine = true
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            visibility = View.GONE
+        }
+        portrait.addView(activityView, FrameLayout.LayoutParams(WRAP_CONTENT, 34, Gravity.CENTER_HORIZONTAL).apply { topMargin = 6 })
+        activityView.maxWidth = 300
         walk = StandbyMotion(panel, lake, shade, portrait, clock, listOf(gear, standbyNightBtn, brand))
     }
 
@@ -1170,6 +1219,8 @@ class MainActivity : Activity() {
         pinnedNoticeView.visibility = if (st.pinnedNotice.isEmpty()) View.GONE else View.VISIBLE
         fitWeather()
         renderMessage(st)
+        activityView.visibility = if (st.activity != null) View.VISIBLE else View.GONE
+        activityView.text = st.activity?.text?.ifEmpty { "作業中" }
         linkStatusView.text = if (st.linkConnected) "" else st.linkStatusText
         weatherView.update(st.weather, LocalDateTime.now())
         val hasAvatar = st.errorSeverity == ErrorSeverity.NONE && st.avatarAssets.hasAnyMedia
@@ -1181,7 +1232,7 @@ class MainActivity : Activity() {
             } else {
                 standbyAvatarImage.visibility = View.GONE
             }
-            showClip(standbyAvatarVideo, st.avatarAssets.idleClip, st.avatarAssets)
+            showClip(standbyAvatarVideo, standbyClip(st), st.avatarAssets)
             standbyPrimaryCard.setOnClickListener {
                 EchoMuseRuntime.startVoiceCall()
             }
@@ -1222,7 +1273,7 @@ class MainActivity : Activity() {
             CallPhase.CONNECTING -> "接続中"
             CallPhase.WAKING_VM -> "起動しています（通常5〜15秒）"
             CallPhase.LISTENING -> if (countdown) "あと${st.hangupSeconds}秒で終了　話すと続きます" else "聞いています"
-            CallPhase.THINKING -> "考えています"
+            CallPhase.THINKING -> st.activity?.text?.ifEmpty { null } ?: "考えています"
             CallPhase.SPEAKING -> "${st.museName} が話しています"
             CallPhase.IDLE -> ""
         }
@@ -1242,7 +1293,9 @@ class MainActivity : Activity() {
         val assets = st.avatarAssets
         val clip = if (st.videoCallEnabled) null else when (st.callPhase) {
             CallPhase.CONNECTING, CallPhase.WAKING_VM -> assets.wakingClip
-            CallPhase.THINKING -> assets.workingClip
+            CallPhase.THINKING -> workClip(st.activity, assets)
+            CallPhase.LISTENING -> if (st.activity != null) workClip(st.activity, assets) else assets.idleClip
+            CallPhase.SPEAKING -> assets.extraClips[AvatarSync.CLIP_CALL_IDLE] ?: assets.idleClip
             else -> assets.idleClip
         }
         showClip(callAvatarVideo, clip, assets)
@@ -1380,7 +1433,7 @@ class MainActivity : Activity() {
             }
 
             override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
-                if (view === clipTarget) clipPlayer?.let { applyAspectFitMatrix(view, it.videoWidth, it.videoHeight) }
+                if (view === clipTarget) clipPlayer?.let { fitClip(view, it.videoWidth, it.videoHeight) }
             }
 
             override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
@@ -1395,6 +1448,12 @@ class MainActivity : Activity() {
     private fun showClip(view: TextureView, file: File?, assets: AvatarAssets) {
         view.visibility = if (file == null) View.GONE else View.VISIBLE
         if (view === clipTarget && playingClip == file && playingAssets == assets) return
+        // A small bounce covers the cut from one movement to another.
+        if (view === clipTarget && playingClip != null && playingClip != file) {
+            view.scaleX = .92f
+            view.scaleY = .92f
+            view.animate().scaleX(1f).scaleY(1f).setInterpolator(android.view.animation.OvershootInterpolator()).setDuration(350).start()
+        }
         releaseClip()
         if (!resumed || file == null) return
         val texture = view.surfaceTexture ?: return
@@ -1414,7 +1473,7 @@ class MainActivity : Activity() {
             player.setVolume(0f, 0f)
             player.isLooping = true
             player.setOnVideoSizeChangedListener { mp, w, h ->
-                if (mp === clipPlayer) applyAspectFitMatrix(view, w, h)
+                if (mp === clipPlayer) fitClip(view, w, h)
             }
             player.setOnPreparedListener { if (it === clipPlayer) it.start() }
             player.setOnErrorListener { mp, _, _ ->
@@ -1434,6 +1493,16 @@ class MainActivity : Activity() {
         playingClip = null
         playingAssets = null
         player?.release()
+    }
+
+    /** Portrait clips are made for a full phone screen: show the square around Muse, as its display crop says. */
+    private fun fitClip(view: TextureView, videoW: Int, videoH: Int) {
+        if (videoH <= videoW || videoW <= 0) return applyAspectFitMatrix(view, videoW, videoH)
+        val scaleY = videoH.toFloat() / videoW
+        view.setTransform(Matrix().apply {
+            setScale(1f, scaleY)
+            postTranslate(0f, view.height * (.5f - .39f * scaleY))
+        })
     }
 
     private fun applyAspectFitMatrix(view: TextureView, videoW: Int, videoH: Int) {
