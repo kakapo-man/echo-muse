@@ -6,7 +6,8 @@ import java.net.URLEncoder
 
 /** Reads files Muse saved on its own machine: `GET /fs/raw/<path>`, in ranges. */
 object VmFiles {
-    private const val CHUNK_BYTES = 256 * 1024
+    /** Below the 1 MiB a buffered reply may have. */
+    private const val CHUNK_BYTES = 768 * 1024
 
     class HttpException(val status: Int) : IOException("HTTP $status")
 

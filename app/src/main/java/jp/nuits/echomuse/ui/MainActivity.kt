@@ -22,6 +22,8 @@ import android.graphics.SurfaceTexture
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaPlayer
+import jp.nuits.echomuse.service.ShownImage
+import jp.nuits.echomuse.service.BrowserView
 import jp.nuits.echomuse.protocol.TalkRow
 import jp.nuits.echomuse.protocol.SharedItem
 import jp.nuits.echomuse.protocol.SharedEntry
@@ -272,6 +274,11 @@ class MainActivity : Activity() {
     private lateinit var linkStatusView: TextView
     private lateinit var messageView: TextView
     private lateinit var imagePanel: FrameLayout
+    private lateinit var pagesView: ScrollView
+    private var renderedImage: ShownImage? = null
+    private lateinit var browserPanel: FrameLayout
+    private lateinit var browserPicture: ImageView
+    private lateinit var browserText: TextView
     private lateinit var imageView: ImageView
     private lateinit var imageCaption: TextView
     private lateinit var messageBadge: TextView
@@ -355,6 +362,7 @@ class MainActivity : Activity() {
         private val DATE_FMT = DateTimeFormatter.ofPattern("M月d日　EEEE", Locale.JAPANESE)
         private const val REQ_PERMISSIONS = 2001
         private const val STRETCH_MS = 4_900L // the waking clip once
+        private const val BROWSER_TEXT_HEIGHT = 104
         private const val CLIP_SETTLE_MS = 600L // a pause between two sentences is no reason to switch
     }
 
@@ -680,6 +688,27 @@ class MainActivity : Activity() {
         rootFrame.addView(standbyContainer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         rootFrame.addView(callContainer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         rootFrame.addView(setupContainer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        browserPanel = FrameLayout(this).apply {
+            background = roundedBg(0xFF1B2447.toInt(), 20f)
+            clipToOutline = true
+            visibility = View.GONE
+            contentDescription = "作業中の画面を大きく見る"
+            setOnClickListener { EchoMuseRuntime.enlargeBrowser() }
+            browserPicture = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_START }
+            addView(browserPicture, MATCH_PARENT, MATCH_PARENT)
+            browserText = label("", 18).apply {
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                setPadding(16, 6, 16, 8)
+                maxLines = 3
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }
+            addView(browserText, FrameLayout.LayoutParams(MATCH_PARENT, BROWSER_TEXT_HEIGHT, Gravity.BOTTOM))
+            addView(
+                roundButton(R.drawable.ic_close, "作業中の画面を閉じる") { EchoMuseRuntime.hideBrowser() }.apply { background = roundedBg(0xCC101830.toInt(), 27f) },
+                FrameLayout.LayoutParams(54, 54, Gravity.TOP or Gravity.END).apply { setMargins(0, 8, 8, 0) },
+            )
+        }
+        rootFrame.place(browserPanel, 596, 48, 348, 174 + BROWSER_TEXT_HEIGHT)
         rootFrame.place(cardPanel, 486, 16, 458, 448)
         imagePanel = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -688,6 +717,8 @@ class MainActivity : Activity() {
             setOnClickListener { EchoMuseRuntime.state.value.image?.let { EchoMuseRuntime.closeImage(it.id) } }
             imageView = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
             addView(imageView, MATCH_PARENT, MATCH_PARENT)
+            pagesView = ScrollView(context)
+            addView(pagesView, MATCH_PARENT, MATCH_PARENT)
             imageCaption = label("", 22).apply {
                 background = roundedBg(0xB3000000.toInt(), 20f)
                 setPadding(22, 8, 22, 8)
@@ -1215,10 +1246,46 @@ class MainActivity : Activity() {
         }
         renderCard(st.card, stage)
         imagePanel.visibility = if (st.image != null && stage != ScreenStage.SETUP) View.VISIBLE else View.GONE
-        imageView.setImageBitmap(st.image?.bitmap)
-        imageCaption.text = st.image?.caption
-        imageCaption.visibility = if (st.image?.caption.isNullOrEmpty()) View.GONE else View.VISIBLE
+        if (st.image !== renderedImage) renderImage(st.image)
+        renderBrowser(st.browser, stage)
         if (settingsOverlay.visibility == View.VISIBLE) renderSettings(st)
+    }
+
+    private fun renderImage(image: ShownImage?) {
+        renderedImage = image
+        val pages = image?.pages.orEmpty()
+        imageView.setImageBitmap(if (pages.isEmpty()) image?.bitmap else null)
+        imageCaption.text = image?.caption
+        imageCaption.visibility = if (image?.caption.isNullOrEmpty()) View.GONE else View.VISIBLE
+        pagesView.visibility = if (pages.isEmpty()) View.GONE else View.VISIBLE
+        pagesView.removeAllViews()
+        if (image == null || pages.isEmpty()) return
+        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        pages.forEach { page ->
+            column.addView(ImageView(this).apply {
+                adjustViewBounds = true
+                setImageBitmap(page)
+                setOnClickListener { EchoMuseRuntime.closeImage(image.id) }
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = 10 })
+        }
+        pagesView.addView(column, MATCH_PARENT, WRAP_CONTENT)
+        pagesView.scrollTo(0, 0)
+    }
+
+    /** Over the avatar, so the weather, the words of the call and the buttons stay in view. */
+    private fun renderBrowser(browser: BrowserView?, stage: ScreenStage) {
+        val visible = browser != null && stage != ScreenStage.SETUP
+        browserPanel.visibility = if (visible) View.VISIBLE else View.GONE
+        if (browser == null || !visible) return
+        val (x, y, w) = if (stage == ScreenStage.CALL) Triple(24, 78, 432) else Triple(596, 48, 348)
+        (browserPanel.layoutParams as FrameLayout.LayoutParams).let {
+            if (it.leftMargin != x) browserPanel.layoutParams = FrameLayout.LayoutParams(w, w / 2 + BROWSER_TEXT_HEIGHT).apply { leftMargin = x; topMargin = y }
+        }
+        browserPicture.setImageBitmap(browser.picture)
+        val task = browser.task
+        val text = (if (task.finished) "調べ終わりました" else "調べています") + "  ${task.steps}手目\n" +
+            listOf(task.site, task.title).filter { it.isNotEmpty() }.joinToString("\n")
+        if (browserText.text.toString() != text) browserText.text = text
     }
 
     private fun renderStandby(st: EchoMuseUiState) {
@@ -1387,9 +1454,10 @@ class MainActivity : Activity() {
         val action = when (item.kind) {
             SharedItem.Kind.IMAGE -> "画像を見る"
             SharedItem.Kind.SOUND -> "音声を聞く"
+            SharedItem.Kind.DOCUMENT -> "書類を見る"
             SharedItem.Kind.VIDEO -> "YouTube で再生"
         }
-        val title = item.title.ifEmpty { "画像" }
+        val title = item.title.ifEmpty { "無題" }
         val row = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
             background = roundedBg(0xFF2B3A6B.toInt(), 16f)

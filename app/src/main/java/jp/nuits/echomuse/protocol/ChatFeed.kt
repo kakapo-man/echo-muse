@@ -12,8 +12,8 @@ object ChatFeed {
     private const val HISTORY = 100
 
     /** The latest events of the main chat, oldest first, in the form [follow] gives them. */
-    suspend fun history(session: LinkSession): List<JSONObject> {
-        val (status, body) = session.request("GET", "/chat/history?limit=$HISTORY")
+    suspend fun history(session: LinkSession, limit: Int = HISTORY): List<JSONObject> {
+        val (status, body) = session.request("GET", "/chat/history?limit=$limit")
         if (status !in 200..299) throw IOException("chat history: HTTP $status")
         return parseHistory(String(body, Charsets.UTF_8))
     }

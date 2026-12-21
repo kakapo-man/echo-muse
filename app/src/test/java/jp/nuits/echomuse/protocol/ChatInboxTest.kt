@@ -67,6 +67,37 @@ class ChatInboxTest {
     }
 
     @Test
+    fun browserTasksBelongToTheDeviceSpokenToLast() {
+        val here = ChatInbox { "echo" }
+        fun user(device: String) = here.feed(JSONObject("""{"event":"message.user","ts_ms":1,"payload":{"message_id":"u$device","chat_context":{"device_id":"$device"}}}"""), 0)
+        fun task(id: String, version: Int, state: String) = here.feed(
+            JSONObject(
+                """{"event":"delta.presentation","ts_ms":2,"payload":{"id":"$id","kind":"browser_task","data":{"version":$version,"display_state":"$state","step_count":3,"updated_at_ms":9,
+                "current_site":{"domain":"a.jp","page_title":"題"},"latest_screenshot":{"url":"sandbox://workspace/.b/1.jpg"}}}}""",
+            ),
+            0,
+        )
+        fun shown(id: String, version: Long, finished: Boolean, fromHere: Boolean) =
+            Update.Browser(BrowserTask(id, version, finished, "a.jp", "題", 3, "workspace/.b/1.jpg", 9), fromHere)
+        user("echo")
+        assertEquals(shown("t1", 1, false, true), task("t1", 1, "running"))
+        assertNull(task("t1", 1, "running"))
+        user("phone")
+        assertEquals(shown("t1", 2, true, true), task("t1", 2, "completed"))
+        assertEquals(shown("t2", 1, false, false), task("t2", 1, "running"))
+    }
+
+    @Test
+    fun filesAreOpenedByType() {
+        fun file(id: String, mime: String) = inbox.feed(
+            JSONObject("""{"event":"delta.presentation","payload":{"id":"$id","kind":"file","display_text":"題","data":{"file":{"mime":"$mime","path":"sandbox://workspace/a"}}}}"""), 0,
+        ) as Update.Presentation
+        assertEquals("workspace/a", file("f1", "application/pdf").pdfPath)
+        assertEquals("workspace/a", file("f2", "image/png").imagePath)
+        assertNull(file("f3", "text/csv").run { pdfPath ?: imagePath })
+    }
+
+    @Test
     fun ignoresDraftsUserRowsAndSideChats() {
         assertNull(feed("message.assistant", """{"id":"a","display_text":"下書き","display_text_ready":false}"""))
         assertNull(feed("message.assistant", """{"id":"b","role":"user","content":"自分"}"""))

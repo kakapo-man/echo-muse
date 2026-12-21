@@ -9,6 +9,8 @@ import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.graphics.BitmapFactory
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
 import android.graphics.Bitmap
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -64,6 +66,7 @@ import jp.nuits.echomuse.ble.AndroidBlePairingServer
 import android.widget.Toast
 import kotlinx.coroutines.withContext
 import jp.nuits.echomuse.audio.SoundPlayer
+import jp.nuits.echomuse.protocol.BrowserTask
 import jp.nuits.echomuse.protocol.MuseActivity
 import jp.nuits.echomuse.protocol.SharedEntry
 import jp.nuits.echomuse.protocol.SharedItem
@@ -128,7 +131,10 @@ enum class ErrorSeverity {
 }
 
 /** A picture from Muse shown over the whole screen. */
-class ShownImage(val bitmap: Bitmap, val caption: String, val id: Long)
+class ShownImage(val bitmap: Bitmap, val caption: String, val id: Long, /** Of a document, read by scrolling. */ val pages: List<Bitmap> = emptyList())
+
+/** The browser Muse works in, as a picture that is replaced after each step. */
+class BrowserView(val task: BrowserTask, val picture: Bitmap?)
 
 data class EchoMuseUiState(
     val initialized: Boolean = false,
@@ -172,6 +178,7 @@ data class EchoMuseUiState(
     val card: DisplayCard? = null,
     val cardAnswer: CardAnswer? = null,
     val image: ShownImage? = null,
+    val browser: BrowserView? = null,
     val weather: WeatherReport? = null,
     val nightDimEnabled: Boolean = false,
     val videoCallEnabled: Boolean = false,
@@ -433,6 +440,124 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     }
 
+    private val browserTask = MutableStateFlow<BrowserTask?>(null)
+    private var browserJob: Job? = null
+    private var hiddenBrowserTask: String? = null
+
+    @Synchronized
+    private fun followBrowser(task: BrowserTask) {
+        if (task.id == hiddenBrowserTask) return
+        // Old tasks come again with the history.
+        val known = _state.value.browser?.task?.id == task.id || browserTask.value?.id == task.id
+        if (!known && (task.finished || System.currentTimeMillis() - task.updatedAtMs > BROWSER_QUIET_MS)) return
+        browserTask.value = task
+        if (browserJob?.isActive == true) return
+        browserJob = scope.launch {
+            launch { pollBrowser() }
+            var shot: String? = null
+            // Steps that pass during a download are skipped.
+            browserTask.collect { now ->
+                if (now == null) return@collect
+                var picture = _state.value.browser?.takeIf { it.task.id == now.id }?.picture
+                if (now.screenshot != null && now.screenshot != shot) try {
+                    picture = decodeForScreen(readVmFile(now.screenshot, MAX_IMAGE_BYTES)) ?: picture
+                    shot = now.screenshot
+                } catch (e: java.io.IOException) {
+                    Log.w(TAG, "browser picture: ${e.message}")
+                }
+                if (now.id == hiddenBrowserTask) return@collect
+                _state.update { s ->
+                    val large = s.image?.takeIf { it.id == BROWSER_IMAGE_ID && picture != null }
+                    s.copy(browser = BrowserView(now, picture), image = if (large != null) ShownImage(picture!!, now.title, BROWSER_IMAGE_ID) else s.image)
+                }
+                this@launch.launch {
+                    delay(if (now.finished) BROWSER_DONE_MS else BROWSER_QUIET_MS)
+                    if (browserTask.value == now) endBrowser()
+                }
+            }
+        }
+    }
+
+    /** Asks for the task again when the feed brings nothing new. */
+    private suspend fun pollBrowser() {
+        while (true) {
+            val before = browserTask.value
+            delay(BROWSER_POLL_MS)
+            if (browserTask.value != before || before?.finished != false) continue
+            val link = activeControlLink.get()?.takeIf { it.session.isReadyAndOpen } ?: continue
+            try {
+                ChatFeed.history(link.session, 30).filter { it.optJSONObject("payload")?.optString("kind") == "browser_task" }
+                    .forEach { handleChatEvent(it, link.ownerKey) }
+            } catch (e: java.io.IOException) {
+                Log.w(TAG, "browser task: ${e.message}")
+            }
+        }
+    }
+
+    @Synchronized
+    private fun endBrowser() {
+        browserTask.value = null
+        _state.update { it.copy(browser = null) }
+        browserJob?.cancel()
+        browserJob = null
+    }
+
+    /** Closed by the user: it stays closed for the rest of this task. */
+    fun hideBrowser() {
+        hiddenBrowserTask = _state.value.browser?.task?.id
+        endBrowser()
+    }
+
+    fun enlargeBrowser() = _state.update { s ->
+        val picture = s.browser?.picture ?: return@update s
+        s.copy(image = ShownImage(picture, s.browser.task.title, BROWSER_IMAGE_ID))
+    }
+
+    private const val BROWSER_IMAGE_ID = -1L
+    private const val BROWSER_DONE_MS = 20_000L
+    private const val BROWSER_QUIET_MS = 180_000L
+    private const val BROWSER_POLL_MS = 6_000L
+
+    /** Null when the document is on screen, otherwise why it is not. */
+    private suspend fun showPdf(path: String, title: String): String? {
+        val ctx = appContext ?: return "service not ready"
+        val file = File.createTempFile("document", ".pdf", ctx.cacheDir)
+        val pages = try {
+            file.writeBytes(readVmFile(path, MAX_PDF_BYTES))
+            renderPdf(file)
+        } catch (e: java.io.IOException) {
+            return e.message ?: "download failed"
+        } catch (e: SecurityException) {
+            return "the PDF is locked"
+        } finally {
+            file.delete()
+        }
+        if (pages.isEmpty()) return "the PDF is empty"
+        _state.update { it.copy(image = ShownImage(pages[0], "", nextCardId.incrementAndGet(), pages)) }
+        wakeDisplayAndBringToFront()
+        return null
+    }
+
+    /** The first pages, as wide as the screen. */
+    private fun renderPdf(file: File): List<Bitmap> =
+        ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+            PdfRenderer(fd).use { pdf ->
+                (0 until minOf(pdf.pageCount, MAX_PDF_PAGES)).map { index ->
+                    pdf.openPage(index).use { page ->
+                        // Web pages printed on one sheet can be very long.
+                        val scale = minOf(960f / page.width, 4000f / page.height)
+                        val full = Bitmap.createBitmap((page.width * scale).toInt().coerceAtLeast(1), (page.height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+                        full.eraseColor(android.graphics.Color.WHITE)
+                        page.render(full, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        full.copy(Bitmap.Config.RGB_565, false).also { full.recycle() }
+                    }
+                }
+            }
+        }
+
+    private const val MAX_PDF_BYTES = 12 * 1024 * 1024
+    private const val MAX_PDF_PAGES = 5
+
     private var sharedLog: SharedLog? = null
 
     @Volatile
@@ -526,10 +651,13 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         }
         // The call would hear the video.
         if (item.kind == SharedItem.Kind.VIDEO && _state.value.callPhase != CallPhase.IDLE) hangupCall("open_video")
+        if (item.kind == SharedItem.Kind.DOCUMENT) appContext?.let { Toast.makeText(it, "開いています…", Toast.LENGTH_LONG).show() }
+        val started = SystemClock.elapsedRealtime()
         scope.launch {
             val problem = when (item.kind) {
                 SharedItem.Kind.IMAGE -> showVmImage(item.ref, item.title, null)
                 SharedItem.Kind.SOUND -> playVmSound(item.ref)
+                SharedItem.Kind.DOCUMENT -> showPdf(item.ref, item.title)
                 SharedItem.Kind.VIDEO -> try {
                     appSkillExecutor()?.openVideo(item.ref)
                     null
@@ -537,7 +665,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     e.javaClass.simpleName
                 }
             }
-            Log.i(TAG, "history ${item.kind} -> ${problem ?: "ok"}")
+            Log.i(TAG, "history ${item.kind} -> ${problem ?: "ok"} (${SystemClock.elapsedRealtime() - started} ms)")
             if (problem != null) withContext(Dispatchers.Main) {
                 val reason = if (problem == "no file at this path") "Muse 側のファイルがなくなっています" else "開けませんでした。少し待って、もう一度押してください"
                 appContext?.let { Toast.makeText(it, reason, Toast.LENGTH_LONG).show() }
@@ -549,6 +677,11 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         if (p.imagePath != null) {
             remember(SharedItem.Kind.IMAGE, p.imagePath, p.title, p.atMs)
             showVmImage(p.imagePath, p.title, null)?.let { Log.w(TAG, "picture not shown: $it") }
+        } else if (p.pdfPath != null) {
+            remember(SharedItem.Kind.DOCUMENT, p.pdfPath, p.title, p.atMs)
+            showPdf(p.pdfPath, p.title)?.let { Log.w(TAG, "document not shown: $it") }
+        } else if (p.kind == "file") {
+            skillHost.showCard(DisplayCard(p.title.ifEmpty { "ファイル" }, "この種類のファイルは Echo では開けません。スマホの Muse アプリで見てください。"))
         } else if (p.text.isNotEmpty()) {
             skillHost.showCard(DisplayCard(p.title.ifEmpty { _state.value.museName }, sanitizeDisplayText(p.text)))
         }
@@ -667,9 +800,14 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             }
             is ChatInbox.Update.Presentation -> {
                 // Pictures asked for on the phone stay off this screen: anyone in the room can see it.
-                val shown = update.fromHere ?: (_state.value.callPhase != CallPhase.IDLE)
+                val shown = update.fromHere ?: (update.imagePath != null && _state.value.callPhase != CallPhase.IDLE)
                 Log.i(TAG, "presentation kind=${update.kind} image=${update.imagePath != null} fromHere=${update.fromHere} shown=$shown")
                 if (shown) scope.launch { present(update) }
+            }
+            is ChatInbox.Update.Browser -> {
+                val task = update.task
+                Log.i(TAG, "browser task v${task.version} step=${task.steps} finished=${task.finished} picture=${task.screenshot != null} fromHere=${update.fromHere}")
+                if (update.fromHere) followBrowser(task)
             }
             ChatInbox.Update.Answer -> Log.i(TAG, "chat answer to the owner, not shown")
         }
@@ -700,7 +838,9 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             val updates = synchronized(chatInbox) { events.mapNotNull { chatInbox.feed(it, 0L) } }
             val messages = updates.filterIsInstance<ChatInbox.Update.Message>().map { it.message }
             sharedLog?.add(ownerKey, updates.filterIsInstance<ChatInbox.Update.Presentation>().mapNotNull { p ->
-                p.imagePath?.takeIf { p.fromHere == true }?.let { SharedItem(SharedItem.Kind.IMAGE, it, p.title, p.atMs) }
+                if (p.fromHere != true) null
+                else p.imagePath?.let { SharedItem(SharedItem.Kind.IMAGE, it, p.title, p.atMs) }
+                    ?: p.pdfPath?.let { SharedItem(SharedItem.Kind.DOCUMENT, it, p.title, p.atMs) }
             })
             refreshShared(ownerKey)
             scope.launch { completeThumbs(ownerKey) }
@@ -721,7 +861,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         _state.value.chatMessages.firstOrNull()?.let { markChatRead(it.atMs) }
         val id = nextCardId.incrementAndGet()
         _state.update { s ->
-            val rows = (s.chatMessages.map { it to null } + s.shared.map { ChatMessage(it.item.title.ifEmpty { "画像" }, it.item.atMs) to it })
+            val rows = (s.chatMessages.map { it to null } + s.shared.map { ChatMessage(it.item.title.ifEmpty { "無題" }, it.item.atMs) to it })
                 .sortedByDescending { it.first.atMs }
             val card = DisplayCard(
                 title = "${s.museName} の履歴",
@@ -839,6 +979,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 pinnedNotice = if (sameOwner) prev.pinnedNotice else "",
                 card = if (sameOwner) prev.card else null,
                 image = if (sameOwner) prev.image else null,
+                browser = if (sameOwner) prev.browser else null,
                 chatMessages = if (sameOwner) prev.chatMessages else emptyList(),
                 unreadMessages = if (sameOwner) prev.unreadMessages else 0,
                 approvalPending = sameOwner && prev.approvalPending,
@@ -1114,6 +1255,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 pinnedNotice = "",
                 card = null,
                 image = null,
+                browser = null,
                 chatMessages = emptyList(),
                 unreadMessages = 0,
                 approvalPending = false,
@@ -2206,6 +2348,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     pinnedNotice = if (sameOwner) prev.pinnedNotice else "",
                 card = if (sameOwner) prev.card else null,
                 image = if (sameOwner) prev.image else null,
+                browser = if (sameOwner) prev.browser else null,
                 chatMessages = if (sameOwner) prev.chatMessages else emptyList(),
                 unreadMessages = if (sameOwner) prev.unreadMessages else 0,
                 approvalPending = sameOwner && prev.approvalPending,
@@ -2435,6 +2578,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 pinnedNotice = "",
                 card = null,
                 image = null,
+                browser = null,
                 chatMessages = emptyList(),
                 unreadMessages = 0,
                 approvalPending = false,
