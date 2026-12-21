@@ -62,4 +62,11 @@ class WeatherTest {
         assertEquals("", WeatherPlace.fromJson(place.copy(yahooUrl = "https://example.com/").toJson())!!.yahooUrl)
         assertNull(WeatherPlace.fromJson(JSONObject()))
     }
+
+    @Test fun temperatureBetweenTwoHours() {
+        val six = java.time.LocalDateTime.of(2026, 12, 21, 18, 0)
+        val forecast = Forecast(listOf(HourForecast(six, 9.0, 0, 0), HourForecast(six.plusHours(1), 7.0, 0, 0)), emptyList())
+        assertEquals(8.0, forecast.temperatureAt(six.plusMinutes(30))!!, 1e-9)
+        assertEquals(null, forecast.temperatureAt(six.plusHours(1)))
+    }
 }

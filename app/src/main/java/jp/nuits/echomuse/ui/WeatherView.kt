@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import android.view.View
 import jp.nuits.echomuse.weather.HourForecast
 import jp.nuits.echomuse.weather.WeatherReport
@@ -22,6 +23,9 @@ class WeatherView(context: Context) : View(context) {
     private var report: WeatherReport? = null
     private var start: LocalDateTime? = null
 
+    /** Now, in steps of ten minutes. */
+    private var moment: LocalDateTime? = null
+
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -35,13 +39,15 @@ class WeatherView(context: Context) : View(context) {
     /** Redraws only when something shown changed; called every second by the clock. */
     fun update(next: WeatherReport?, now: LocalDateTime) {
         val from = now.withHour(now.hour / 3 * 3).withMinute(0).withSecond(0).withNano(0)
-        if (next === report && from == start) return
+        val at = now.withMinute(now.minute / 10 * 10).withSecond(0).withNano(0)
+        if (next === report && at == moment) return
         report = next
         start = from
+        moment = at
         val today = next?.forecast?.day(now.toLocalDate())
         contentDescription = if (next == null || today == null) null else
             "${next.place.name}の天気 ${WeatherSources.describe(next.forecast.codeAt(now) ?: today.code)} " +
-                "最高${today.max.roundToInt()}度 最低${today.min.roundToInt()}度 タップで詳しく見る"
+                "今${next.forecast.temperatureAt(now)?.roundToInt() ?: "?"}度 最高${today.max.roundToInt()}度 最低${today.min.roundToInt()}度 タップで詳しく見る"
         visibility = if (today == null) GONE else VISIBLE
         invalidate()
     }
@@ -84,8 +90,23 @@ class WeatherView(context: Context) : View(context) {
         line.pathEffect = null
         curve(hours) { py(it.temperature) }
 
-        mark(canvas, hours.maxBy { it.temperature }, HOT, below = true, ::px, ::py)
-        mark(canvas, hours.minBy { it.temperature }, COLD, below = false, ::px, ::py)
+        val hot = hours.maxBy { it.temperature }
+        val cold = hours.minBy { it.temperature }
+        val hotLabel = labelAt(px(hot), py(hot.temperature), below = true)
+        val coldLabel = labelAt(px(cold), py(cold.temperature), below = false)
+        val at = moment
+        val current = at?.let(r.forecast::temperatureAt)
+        if (at != null && current != null) {
+            val x = SIDE + step * java.time.Duration.between(from, at).toMinutes() / 60f
+            val y = py(current)
+            // Below or above the line; without a label where the highest or lowest one already is.
+            val label = listOf(labelAt(x, y, below = true), labelAt(x, y, below = false)).firstOrNull {
+                it.top > 30f && it.bottom < 98f && !RectF.intersects(it, hotLabel) && !RectF.intersects(it, coldLabel)
+            }
+            mark(canvas, x, y, current, NOW, label)
+        }
+        mark(canvas, px(hot), py(hot.temperature), hot.temperature, HOT, hotLabel)
+        mark(canvas, px(cold), py(cold.temperature), cold.temperature, COLD, coldLabel)
 
         for (h in hours) {
             val x = px(h)
@@ -103,21 +124,21 @@ class WeatherView(context: Context) : View(context) {
         }
     }
 
-    private fun mark(
-        canvas: Canvas, h: HourForecast, color: Int, below: Boolean,
-        px: (HourForecast) -> Float, py: (Double) -> Float,
-    ) {
-        val x = px(h)
-        val y = py(h.temperature)
-        fill.color = color
-        canvas.drawCircle(x, y, 5f, fill)
+    private fun labelAt(x: Float, y: Float, below: Boolean): RectF {
         val center = x.coerceIn(SIDE + 8f, width - SIDE - 8f)
         val middle = if (below) y + 19f else y - 19f
+        return RectF(center - 25f, middle - 10f, center + 25f, middle + 10f)
+    }
+
+    private fun mark(canvas: Canvas, x: Float, y: Float, temperature: Double, color: Int, label: RectF?) {
+        fill.color = color
+        canvas.drawCircle(x, y, 5f, fill)
+        if (label == null) return
         fill.alpha = 225
-        canvas.drawRoundRect(center - 25f, middle - 10f, center + 25f, middle + 10f, 10f, 10f, fill)
+        canvas.drawRoundRect(label, 10f, 10f, fill)
         text.color = 0xFFFFFFFF.toInt()
         text.textSize = 15f
-        canvas.drawText("${h.temperature.roundToInt()}°C", center, middle + 5.5f, text)
+        canvas.drawText("${temperature.roundToInt()}°C", label.centerX(), label.centerY() + 5.5f, text)
     }
 
     /** About 24 pixels wide, around ([x], [y]). */
@@ -191,6 +212,7 @@ class WeatherView(context: Context) : View(context) {
         const val SIDE = 30f
         const val TOP = 34f
         const val BOTTOM = 90f
+        const val NOW = 0xFF7E8694.toInt()
         const val HOT = 0xFFCB3A32.toInt()
         const val COLD = 0xFF2457CE.toInt()
     }

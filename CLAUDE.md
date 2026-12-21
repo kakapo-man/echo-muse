@@ -103,7 +103,7 @@ YouTube の再生（`skills/NewPipePlayer.kt`、2026-12-21 に実機で確認）
 話しかけずに試す（adb 専用。結果は logcat の `EchoMuse`）:
 `adb shell "am broadcast -n jp.nuits.echomuse/.service.AdminCommandReceiver -a jp.nuits.echomuse.ACTION_RUN_SKILL --es name display.show --es params '{\"title\":\"a\",\"body\":\"b\"}'"`
 
-天気（`weather/`, `ui/WeatherView.kt`）: iOS の Yahoo!天気ウィジェットに合わせた表示（ユーザーの希望で画面の1/4まで。今は 440x168＝約16%で固定。濃い色で背景が透ける見た目が好み）。点線は24時間前の気温。予報は Open-Meteo、現在地は ipwho.is（Echo に GPS もネットワーク測位もないため）、市町村コードは国土地理院、詳細ページは Yahoo。30分ごとに更新し、場所は `files/weather-place.json` に保存。Muse のメモ（`display.card`）がある間は天気の代わりにメモを出す。
+天気（`weather/`, `ui/WeatherView.kt`）: iOS の Yahoo!天気ウィジェットに合わせた表示（ユーザーの希望で画面の1/4まで。今は 440x168＝約16%で固定。濃い色で背景が透ける見た目が好み）。点線は24時間前の気温。灰色の印は今の気温（予報の前後の時刻から計算した値で、実測ではない）。最高・最低の札と重なる時は、上下どちらかに逃がし、それでも重なるなら点だけにする。予報は Open-Meteo、現在地は ipwho.is（Echo に GPS もネットワーク測位もないため）、市町村コードは国土地理院、詳細ページは Yahoo。30分ごとに更新し、場所は `files/weather-place.json` に保存。Muse のメモ（`display.card`）がある間は天気の代わりにメモを出す。
 
 調べて分かった制約:
 - 裏から他アプリを開くには `appops set jp.nuits.echomuse SYSTEM_ALERT_WINDOW allow` が必要（実機では許可済み。アプリを消して入れ直したらやり直す）。

@@ -54,6 +54,12 @@ data class Forecast(val hours: List<HourForecast>, val days: List<DayForecast>) 
     /** Weather around [now]; the daily code is the day's worst and may already be over. */
     fun codeAt(now: LocalDateTime): Int? = upcoming(now, 1).firstOrNull()?.code
 
+    /** Forecast for this very minute, between the two hours around it. */
+    fun temperatureAt(now: LocalDateTime): Double? {
+        val (a, b) = upcoming(now, 2).takeIf { it.size == 2 } ?: return null
+        return a.temperature + (b.temperature - a.temperature) * now.minute / 60.0
+    }
+
     fun day(date: LocalDate): DayForecast? = days.firstOrNull { it.date == date }
 }
 
