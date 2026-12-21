@@ -388,22 +388,8 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 
         override fun weatherUrl(): String = weatherPageUrl()
 
-        override fun showImage(path: String, caption: String, seconds: Int?): String? {
-            val session = activeControlLink.get()?.session?.takeIf { it.isReadyAndOpen } ?: return "not connected"
-            val bytes = try {
-                runBlocking { withTimeoutOrNull(50_000L) { VmFiles.read(session, path, MAX_IMAGE_BYTES) } } ?: return "download timed out"
-            } catch (e: VmFiles.HttpException) {
-                return if (e.status == 404) "no file at this path" else "download refused with HTTP ${e.status}"
-            } catch (e: java.io.IOException) {
-                return e.message ?: "download failed"
-            }
-            val bitmap = decodeForScreen(bytes) ?: return "the file is not a JPEG, PNG or WebP picture"
-            val id = nextCardId.incrementAndGet()
-            _state.update { it.copy(image = ShownImage(bitmap, caption, id)) }
-            wakeDisplayAndBringToFront()
-            if (seconds != null) scope.launch { delay(seconds * 1000L); closeImage(id) }
-            return null
-        }
+        override fun showImage(path: String, caption: String, seconds: Int?): String? =
+            runBlocking { showVmImage(path, caption, seconds) }
     }
 
     private const val MAX_IMAGE_BYTES = 8 * 1024 * 1024
@@ -419,6 +405,34 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             options.inSampleSize *= 2
         }
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    }
+
+    private suspend fun present(p: ChatInbox.Update.Presentation) {
+        if (p.imagePath != null) {
+            showVmImage(p.imagePath, p.title, null)?.let { Log.w(TAG, "picture not shown: $it") }
+        } else if (p.text.isNotEmpty()) {
+            skillHost.showCard(DisplayCard(p.title.ifEmpty { _state.value.museName }, sanitizeDisplayText(p.text)))
+        }
+    }
+
+    /** Null when the picture is on screen, otherwise why it is not. */
+    private suspend fun showVmImage(path: String, caption: String, seconds: Int?): String? {
+        val session = activeControlLink.get()?.session?.takeIf { it.isReadyAndOpen } ?: return "not connected"
+        val bytes = try {
+            withTimeoutOrNull(50_000L) { VmFiles.read(session, path, MAX_IMAGE_BYTES) } ?: return "download timed out"
+        } catch (e: VmFiles.HttpException) {
+            return if (e.status == 404) "no file at this path" else "download refused with HTTP ${e.status}"
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return e.message ?: "download failed"
+        }
+        val bitmap = decodeForScreen(bytes) ?: return "the file is not a JPEG, PNG or WebP picture"
+        val id = nextCardId.incrementAndGet()
+        _state.update { it.copy(image = ShownImage(bitmap, caption, id)) }
+        wakeDisplayAndBringToFront()
+        if (seconds != null) scope.launch { delay(seconds * 1000L); closeImage(id) }
+        return null
     }
 
     fun closeImage(id: Long) = _state.update { if (it.image?.id == id) it.copy(image = null) else it }
@@ -464,7 +478,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         }
     }
 
-    private val chatInbox = ChatInbox()
+    private val chatInbox = ChatInbox { store?.loadPairing()?.nodeId }
 
     private fun handleChatEvent(event: JSONObject, ownerKey: String?) {
         val update = synchronized(chatInbox) { chatInbox.feed(event, System.currentTimeMillis()) } ?: return
@@ -484,6 +498,12 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 val shown = update.scheduled || _state.value.callPhase == CallPhase.IDLE
                 Log.i(TAG, "chat message from Muse, scheduled=${update.scheduled} shown=$shown")
                 if (shown) addChatMessages(listOf(update.message), ownerKey)
+            }
+            is ChatInbox.Update.Presentation -> {
+                // Pictures asked for on the phone stay off this screen: anyone in the room can see it.
+                val shown = update.fromHere ?: (_state.value.callPhase != CallPhase.IDLE)
+                Log.i(TAG, "presentation kind=${update.kind} image=${update.imagePath != null} fromHere=${update.fromHere} shown=$shown")
+                if (shown) scope.launch { present(update) }
             }
             ChatInbox.Update.Answer -> Log.i(TAG, "chat answer to the owner, not shown")
         }
@@ -2118,7 +2138,11 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                         if (!st.pairingMatchesOwner(ownerKey)) {
                             JSONObject().put("ok", false).put("error", "unpaired")
                         } else {
-                            executeDeviceCommand(cmdName, params, ownerKey)
+                            val started = SystemClock.elapsedRealtime()
+                            executeDeviceCommand(cmdName, params, ownerKey).also {
+                                val result = if (it.optBoolean("ok")) "ok" else it.optString("error")
+                                Log.i(TAG, "command $cmdName -> $result (${SystemClock.elapsedRealtime() - started} ms)")
+                            }
                         }
                     },
                 )

@@ -22,7 +22,7 @@ data class MuseActivity(val code: String, val text: String)
  * an approval waits in the Muse app. Answers to something the owner typed on the phone are left out,
  * because the Echo's screen is visible to anyone in the room. Not thread safe.
  */
-class ChatInbox {
+class ChatInbox(private val deviceId: () -> String? = { null }) {
     sealed interface Update {
         /** [scheduled]: a reminder or another delivery planned earlier. */
         data class Message(val message: ChatMessage, val scheduled: Boolean = false) : Update
@@ -30,6 +30,12 @@ class ChatInbox {
 
         /** [activity] is null while Muse is not working. */
         data class Status(val needsApproval: Boolean, val activity: MuseActivity?) : Update
+
+        /**
+         * Something Muse shows beside its words, such as a picture it made: [imagePath] on Muse's machine, or [text]
+         * for a kind this app cannot draw. [fromHere] is null when the event does not say which device asked.
+         */
+        data class Presentation(val kind: String, val title: String, val imagePath: String?, val text: String, val fromHere: Boolean?) : Update
 
         /** An answer, reported without its text so the choice can be checked in the log. */
         data object Answer : Update
@@ -51,6 +57,21 @@ class ChatInbox {
                     val working = code !in RESTING_CODES
                     Update.Status(code == "needs_approval", if (working) MuseActivity(code, payload.text("activity_text").orEmpty()) else null)
                 }
+            "delta.presentation" -> {
+                val image = payload.optJSONObject("data")?.optJSONArray("images")?.optJSONObject(0)
+                if (image?.optBoolean("missing") == true) return null // comes again when it is ready
+                val id = payload.text("id") ?: return null
+                if (id in finished) return null
+                finished.addBounded(id)
+                val asker = payload.optJSONObject("chat_context")?.text("device_id")
+                Update.Presentation(
+                    kind = payload.text("kind").orEmpty(),
+                    title = payload.text("display_text").orEmpty().trim(),
+                    imagePath = payload.text("image_path")?.ifEmpty { null },
+                    text = payload.text("fallback_text").orEmpty().trim().take(MAX_TEXT),
+                    fromHere = asker?.let { it == deviceId() },
+                )
+            }
             "message.user" -> {
                 id(event, payload)?.let { answered.addBounded(it) }
                 lastUserAtMs = at
