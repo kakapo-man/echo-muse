@@ -94,6 +94,7 @@ YouTube の再生（`skills/NewPipePlayer.kt`、2026-12-21 に実機で確認）
 - 両アプリとも MediaBrowserService は Echo Muse からの接続を拒否し、`MEDIA_PLAY_FROM_SEARCH` は画面が開くだけで曲は始まらない。
 - Amazon は MediaSession の `playFromSearch` で再生できる。指名した曲とは違う曲になる（契約プランの制限と推定）。「通知へのアクセス」が必要: `adb shell cmd notification allow_listener jp.nuits.echomuse/jp.nuits.echomuse.skills.MediaAccessService`（許可済み。アプリを消して入れ直したらやり直す）。
 - Apple は `playFromSearch` を adb（shell）からは受けるが、Echo Muse からは無視する。相手を偽る回避はしない方針。再生・一時停止のメディアキーは効く。
+- Amazon Music も無効化した（2026-12-21、ユーザー合意。電源を入れるたびに自動で起動し、メモリを使うため）。戻す: `adb shell pm enable com.amazon.mp3`。無効の間、`music.play` の amazon は失敗を返す。
 - Echo の Apple Music は重いので無効化した（2026-12-21、ユーザー合意）。戻す: `adb shell pm enable com.apple.android.music`。Apple Music は iPhone から Bluetooth（Echo の A2DP sink）で流す。接続と、Muse からの再生・停止・次の曲はユーザーが確認済み。曲名の指定は Bluetooth の仕組み上できない（iPhone の Siri に頼む）。
 - 操作窓口（MediaSession）はアプリ起動中に作り直されるので、毎回取り直す。
 
@@ -119,6 +120,8 @@ YouTube の再生（`skills/NewPipePlayer.kt`、2026-12-21 に実機で確認）
 - **Widevine（DRM）は L3 で動かしている**: 純正の L1 用 `/vendor/lib/liboemcrypto.so` は SIGSEGV で落ちる。`/system/etc/init/echo-muse-widevine-l3.rc`（控えは `scripts/device/`）が起動時に空ファイル `/system/etc/echo-muse-empty.so` を重ねて隠し、L3（ソフト処理）に切り替える。Amazon Music と Apple Music の再生を確認済み（どちらも重い）。戻すには rc を消して再起動。ROM を入れ直したら再設定が必要。
 - Bluetooth は修正パッチなしで正常（BLE 機能の宣言あり・クラッシュ0回）。v0.6 には修正が入っているらしい。
 - 純正時代の小さなパーティションの控え: `downloads/echo-backup-20261220/`（kb, dkb, MISC, boot-stock, p10, persist, metadata, boot0, boot1）。
+
+- 動画の再生中に本体ごと再起動した（2026-12-21 18:18、kernel panic）。メモリ不足ではない。画面の部品のエラー（M4U translation fault、DISP_OVL1）→ 大量の記録の書き出しで約1秒詰まる → マイクの SPI 転送が時間切れ → `mtk_spi_interrupt` の NULL 参照で停止。最初のエラーの原因は不明。調べ方: `adb root` して `/sys/fs/pstore/console-ramoops`。対策の候補: NewPipe の既定の解像度を 720p60 から 480p へ（ユーザーに依頼中）、起動時に `/proc/sys/kernel/printk` を下げて書き出しを減らす（未実施・ユーザーの返事待ち）。
 
 ## リポジトリ
 - 場所: `~/ghq/github.com/kakapo-man/echo-muse`
