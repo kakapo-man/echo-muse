@@ -189,6 +189,10 @@ class ReplyGate {
         }
     }
 
+    fun forgetOpenResponse() {
+        openResponse = null
+    }
+
     fun wordsVerdict(): Int {
         if (wordsFenced) return VERDICT_DROP
         if (wordsIds.isNotEmpty()) {
@@ -249,6 +253,8 @@ internal class RealtimeVoiceCall(
     private val halfDuplex: Boolean = true,
     private val overallTimeoutSec: Double = 300.0,
     private val onRemoteCleanupFailed: ((callId: String, bodyBytes: ByteArray) -> Unit)? = null,
+    /** For the log: the events that begin and end turns, without any words. */
+    private val trace: (String) -> Unit = {},
     private val onEvent: (VoiceCallEvent) -> Unit = {},
 ) {
     companion object {
@@ -256,6 +262,7 @@ internal class RealtimeVoiceCall(
         const val FRAME_SAMPLES = 960
         const val FRAME_BYTES = FRAME_SAMPLES * 2 // 1920 bytes = 40 ms
         const val FRAME_MS = 40L
+        private const val NO_SIGN_MS = 20_000L
         const val CATCH_UP_RATE = 3.0
         const val MAX_AUDIO_BYTES = SAMPLE_RATE * 2 * 4
         const val MAX_PLAYBACK_BYTES = SAMPLE_RATE * 2 * 5
@@ -325,8 +332,11 @@ internal class RealtimeVoiceCall(
     @Volatile
     private var fatalStreamError: Throwable? = null
 
-    private val activeTurns = LinkedHashMap<String, String>()
-    private val settledTurns = LinkedHashMap<String, String>()
+    private val turns = TurnTracker()
+
+    /** When Muse last did something in this call that the owner could wait for. */
+    @Volatile
+    private var lastSignMs = 0L
     private var latestResponseId: String? = null
     private var working = false
 
@@ -499,6 +509,7 @@ internal class RealtimeVoiceCall(
 
     private suspend fun handleNdjsonEvent(event: JSONObject) {
         val kind = event.optString("type", "")
+        if (kind.startsWith("response.") || kind.startsWith("hatch.voice.turn_")) lastSignMs = System.currentTimeMillis()
         when (kind) {
             "error" -> {
                 val code = event.optJSONObject("error")?.optString("code", "")
@@ -542,43 +553,20 @@ internal class RealtimeVoiceCall(
                 val itemId = ReplyGate.identifier(event.opt("item_id"))
                 if (subId != null && itemId != null) {
                     silenceTimer.speech()
-                    synchronized(lock) {
-                        if (subId !in activeTurns && subId !in settledTurns) {
-                            activeTurns[subId] = itemId
-                        }
-                        updateWorkingLocked(workingNow = true)
-                    }
+                    synchronized(lock) { turns.started(subId, itemId); reportWorkingLocked() }
                 }
             }
             "hatch.voice.turn_settled" -> {
-                val msgId = ReplyGate.identifier(event.opt("response_message_id"))
-                val pending = event.optInt("async_handoffs_pending", 0)
-                synchronized(lock) {
-                    if (msgId != null) {
-                        val itemId = activeTurns[msgId]
-                        if (itemId != null) {
-                            val toSettle = mutableListOf<String>()
-                            for ((k, it) in activeTurns) {
-                                if (it == itemId) toSettle.add(k)
-                                if (k == msgId) break
-                            }
-                            for (k in toSettle) {
-                                settledTurns[k] = activeTurns.remove(k)!!
-                            }
-                        }
-                    } else if (pending == 0) {
-                        activeTurns.clear()
-                    }
-                    updateWorkingLocked(workingNow = pending == 0 && activeTurns.isNotEmpty())
-                }
+                val pending = (event.opt("async_handoffs_pending") as? Number)?.toInt()
+                synchronized(lock) { turns.settled(ReplyGate.identifier(event.opt("response_message_id")), pending); reportWorkingLocked() }
             }
             "response.created" -> {
-                latestResponseId = ReplyGate.identifier(event.optJSONObject("response")?.opt("id"))
+                val response = event.optJSONObject("response")
+                latestResponseId = ReplyGate.identifier(response?.opt("id"))
+                synchronized(lock) { turns.responseCreated(latestResponseId, ReplyGate.identifier(response?.opt("submission_message_id"))) }
             }
             "response.done", "response.completed" -> {
-                synchronized(lock) {
-                    if (activeTurns.isEmpty()) updateWorkingLocked(false)
-                }
+                synchronized(lock) { turns.responseDone(ReplyGate.identifier(event.optJSONObject("response")?.opt("id"))) }
             }
             "response.output_audio_transcript.delta" -> {
                 val delta = event.optString("delta", "")
@@ -616,6 +604,12 @@ internal class RealtimeVoiceCall(
                 suppressed = true
             }
         }
+        if (kind.startsWith("hatch.voice.") || kind == "input_audio_buffer.speech_started" || kind in setOf("response.created", "response.done", "response.completed")) {
+            fun id(value: Any?) = ReplyGate.identifier(value)?.takeLast(5) ?: "-"
+            val open = synchronized(lock) { "$turns open=${id(replyGate.openResponse)}" }
+            trace("${kind.substringAfterLast("voice.")} item=${id(event.opt("item_id"))} sub=${id(event.opt("submission_message_id"))} msg=${id(event.opt("response_message_id"))} " +
+                "resp=${id(event.optJSONObject("response")?.opt("id"))} pending=${event.opt("async_handoffs_pending") ?: "-"} | $open")
+        }
         for (ev in toEmit) onEvent(ev)
         if (suppressed) onEvent(VoiceCallEvent.InputSuppressed)
 
@@ -646,10 +640,23 @@ internal class RealtimeVoiceCall(
         }
     }
 
-    private fun updateWorkingLocked(workingNow: Boolean) {
-        if (working != workingNow) {
-            working = workingNow
-            onEvent(VoiceCallEvent.WorkingChanged(workingNow))
+    private fun reportWorkingLocked() {
+        if (working != turns.working) {
+            working = turns.working
+            onEvent(VoiceCallEvent.WorkingChanged(working))
+        }
+    }
+
+    /** Ends a wait for an answer of which nothing has been heard for long, in case its end was never told. */
+    private fun giveUpSilentTurns() {
+        if (busyElsewhere() || isAudible()) lastSignMs = System.currentTimeMillis()
+        if (System.currentTimeMillis() - lastSignMs < NO_SIGN_MS) return
+        synchronized(lock) {
+            if (!turns.open && replyGate.openResponse == null) return
+            trace("no sign of an answer: $turns open=${replyGate.openResponse != null}")
+            turns.giveUp()
+            replyGate.forgetOpenResponse()
+            reportWorkingLocked()
         }
     }
 
@@ -864,7 +871,8 @@ internal class RealtimeVoiceCall(
                 stopRequested.complete("ready_timeout")
                 return
             }
-            val thinking = synchronized(lock) { working || activeTurns.isNotEmpty() }
+            giveUpSilentTurns()
+            val thinking = synchronized(lock) { turns.open }
             if (ready.isCompleted && silenceTimer.expired(thinking || busyElsewhere() || heldByServer || isSpeakingOrResponseOpen())) {
                 stopRequested.complete("idle_timeout")
                 return

@@ -389,6 +389,17 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         ensureBackgroundLoops()
     }
 
+    init {
+        scope.launch {
+            var last = ""
+            state.collect {
+                val now = "${it.callPhase}${if (it.workingHere) " working" else ""}${if (it.composing) " composing" else ""}"
+                if (now != last) Log.i(TAG, "call phase $now")
+                last = now
+            }
+        }
+    }
+
     fun refreshPermissions() {
         val ctx = appContext ?: return
         val hasMic = ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
@@ -1872,6 +1883,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                         silenceTimer = silenceTimer,
                         quiet = { _state.value.callVoice == CallVoice.SILENT },
                         busyElsewhere = { _state.value.workingHere },
+                        trace = { Log.i(TAG, "voice $it") },
                         overallTimeoutSec = 300.0,
                         onRemoteCleanupFailed = { failedCallId, bodyBytes ->
                             enqueuePendingEndCall(ownerKey, failedCallId, bodyBytes)

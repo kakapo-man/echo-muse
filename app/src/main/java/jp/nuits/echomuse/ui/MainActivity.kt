@@ -322,7 +322,7 @@ class MainActivity : Activity() {
     private lateinit var idleActView: IdleActView
     private lateinit var standbyPrimaryTitle: TextView
 
-    private lateinit var callHeaderText: TextView
+    private lateinit var callStatus: CallStatusView
     private lateinit var callLiveVideoView: TextureView
     private lateinit var callAvatarImage: ImageView
     private lateinit var stageVisualizer: StageVisualizerView
@@ -1096,11 +1096,8 @@ class MainActivity : Activity() {
         callBodyFrame.place(callAvatarVideo, 14, 28, 280, 280)
         stageVisualizer = StageVisualizerView(context).apply { background = orb }
         callBodyFrame.addView(stageVisualizer, MATCH_PARENT, MATCH_PARENT)
-        callHeaderText = label("", 23, true).apply {
-            gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            setTextColor(mint)
-        }
-        place(callHeaderText, 372, 16, 560, 48)
+        callStatus = CallStatusView(context)
+        place(callStatus, 372, 14, 560, 54)
         captionScrollView = ScrollView(context).apply {
             setPadding(0, 6, 0, 6)
             isVerticalScrollBarEnabled = true
@@ -1369,7 +1366,6 @@ class MainActivity : Activity() {
         val sig = when {
             st.callPhase == CallPhase.CONNECTING || st.callPhase == CallPhase.WAKING_VM ->
                 PerimeterFrameView.SignalMode.CONNECTING
-            st.callPhase == CallPhase.LISTENING && st.workingHere -> PerimeterFrameView.SignalMode.THINKING
             st.callPhase == CallPhase.LISTENING -> PerimeterFrameView.SignalMode.LISTENING
             st.callPhase == CallPhase.THINKING -> PerimeterFrameView.SignalMode.THINKING
             st.callPhase == CallPhase.SPEAKING -> PerimeterFrameView.SignalMode.SPEAKING
@@ -1422,21 +1418,25 @@ class MainActivity : Activity() {
         return when {
             task?.finished == false -> Doing("検索中" + if (task.steps > 0) "  ${task.steps}手目" else "",
                 task.title.ifEmpty { task.site }.ifEmpty { "ページを開いています" }, running = true, page = task.screenshot != null)
-            st.composing && st.callPhase != CallPhase.IDLE -> Doing("返事を書いています", "", running = true, page = false)
-            activity != null -> Doing(
+            // In a call the coloured bar already says that Muse thinks or writes; here only what it works on.
+            activity != null && (st.callPhase == CallPhase.IDLE || activity.code == AvatarSync.CLIP_MAKING ||
+                activity.code != "responding" && details(activity).isNotEmpty()) -> Doing(
                 when (activity.code) {
                     AvatarSync.CLIP_MAKING -> "作っています"
                     "responding" -> "返事を書いています"
-                    else -> "作業中"
+                    else -> if (st.activityHere) "作業中" else "作業中（Echo 以外からの用事）"
                 },
-                // Muse sends this when it has nothing more to say about its work.
-                activity.text.takeUnless { it.trim().lowercase().removePrefix("is ") in setOf("working", "responding") }.orEmpty(),
+                details(activity),
                 running = true, page = task?.screenshot != null,
             )
             task != null -> Doing("検索が終わりました", task.title.ifEmpty { task.site }, running = false, page = task.screenshot != null)
             else -> null
         }
     }
+
+    /** Without what Muse sends when it has nothing more to say about its work. */
+    private fun details(activity: MuseActivity): String =
+        activity.text.takeUnless { it.trim().lowercase().removePrefix("is ") in setOf("working", "responding") }.orEmpty()
 
     private var lastDoing: Doing? = null
     private var doingEndedAt = 0L
@@ -1580,16 +1580,16 @@ class MainActivity : Activity() {
             voiceButton.setTextColor(if (on) Color.WHITE else ink)
             voiceButton.icon(if (on) R.drawable.ic_sound else R.drawable.ic_sound_off, 24, if (on) Color.WHITE else ink)
         }
-        val countdown = st.callPhase == CallPhase.LISTENING && st.hangupSeconds > 0 && !st.workingHere
-        callHeaderText.setTextColor(if (countdown) 0xFFFFD38A.toInt() else mint)
-        callHeaderText.text = when (st.callPhase) {
-            CallPhase.CONNECTING -> "接続中"
-            CallPhase.WAKING_VM -> "起動しています（通常5〜15秒）"
-            CallPhase.LISTENING -> if (st.workingHere || st.composing) "聞いています（作業中）" else if (countdown) "あと${st.hangupSeconds}秒で終了　話すと続きます" else "聞いています"
-            CallPhase.THINKING -> "考えています"
-            CallPhase.SPEAKING -> if (st.callVoice != CallVoice.ON) "${st.museName} が答えています" else "${st.museName} が話しています"
-            CallPhase.IDLE -> ""
-        }
+        val countdown = st.callPhase == CallPhase.LISTENING && st.hangupSeconds > 0
+        callStatus.show(when {
+            st.callPhase == CallPhase.CONNECTING -> CallStatus(SKY, null, "つないでいます", "少しお待ちください")
+            st.callPhase == CallPhase.WAKING_VM -> CallStatus(SKY, null, "Muse を起こしています", "5〜15秒かかります")
+            st.callPhase == CallPhase.THINKING -> CallStatus(VIOLET, null, if (st.composing) "返事を書いています" else "考えています", "少しお待ちください")
+            st.callPhase == CallPhase.SPEAKING -> CallStatus(GREEN, R.drawable.ic_sound, if (st.callVoice == CallVoice.ON) "Muse が話しています" else "Muse が答えています", "")
+            st.hardwareMicMuted -> CallStatus(RED, R.drawable.ic_muted, "マイクが OFF です", "上のボタンで ON")
+            countdown -> CallStatus(AMBER, R.drawable.ic_mic, "あと${st.hangupSeconds}秒で終了", "話すと続きます")
+            else -> CallStatus(CYAN, R.drawable.ic_mic, "話してください", if (st.workingHere) "作業も続けています" else "聞いています", listening = true)
+        }, st.micRms)
         // Keep the surface attached while waiting for the first live frame.
         val live = st.videoCallEnabled && st.liveVideoActive
         callLiveVideoView.visibility = when {
