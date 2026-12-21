@@ -382,6 +382,7 @@ class MainActivity : Activity() {
     companion object {
         private val TIME_FMT = DateTimeFormatter.ofPattern("HH:mm")
         private val SECONDS_FMT = DateTimeFormatter.ofPattern(" ss")
+        private val PICTURES = Regex("[\\uD83C-\\uD83E][\\uDC00-\\uDFFF]")
         private val SUN_FMT = DateTimeFormatter.ofPattern("H:mm")
         private val DATE_FMT = DateTimeFormatter.ofPattern("yy/MM/dd(E)", Locale.JAPANESE)
         private const val REQ_PERMISSIONS = 2001
@@ -535,7 +536,7 @@ class MainActivity : Activity() {
         if (messageView.text.toString() == text.toString()) return
         messageView.text = text
         messageScroll.scrollTo(0, 0)
-        messageScroll.background = roundedBg(if (st.approvalPending) 0xFFFFD38A.toInt() else 0xFF1B2447.toInt(), 20f)
+        messageScroll.background = roundedBg(if (st.approvalPending) 0xFFFFD38A.toInt() else 0x590A1536, 20f)
         messageView.setTextColor(
             if (st.approvalPending) ink else if (message == null) 0xFFB4C1DF.toInt() else Color.WHITE,
         )
@@ -943,10 +944,10 @@ class MainActivity : Activity() {
                 icon(R.drawable.ic_muted, 25, 0xFFFF949A.toInt())
                 visibility = View.GONE
             }
-            almanacView = label("", 16).apply {
+            almanacView = label("", 15).apply {
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
                 setPadding(14, 0, 0, 0)
-                setTextColor(0xFFDCE4F7.toInt())
+                setTextColor(0xCCDCE4F7.toInt())
                 maxLines = 2
             }
             addView(almanacView)
@@ -1370,7 +1371,13 @@ class MainActivity : Activity() {
         val today = EchoMuseRuntime.state.value.weather?.forecast?.day(now.toLocalDate())
         val sun = if (today?.sunrise == null || today.sunset == null) "" else "\n🌅${SUN_FMT.format(today.sunrise)}  🌇${SUN_FMT.format(today.sunset)}"
         val almanac = "${Almanac.rokuyo(now.toLocalDate())}  ${Almanac.moonPicture(age)}${String.format(Locale.ROOT, "%.1f", age)}日$sun"
-        if (almanacView.text.toString() != almanac) almanacView.text = almanac
+        if (almanacView.text.toString() != almanac) almanacView.text = SpannableString(almanac).apply {
+            // Small and pale: the pictures must not outshine the date.
+            PICTURES.findAll(almanac).forEach {
+                setSpan(RelativeSizeSpan(.8f), it.range.first, it.range.last + 1, 0)
+                setSpan(ForegroundColorSpan(0x8CFFFFFF.toInt()), it.range.first, it.range.last + 1, 0)
+            }
+        }
     }
 
     private fun scheduleAutoScrollResume() {
