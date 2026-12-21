@@ -170,6 +170,8 @@ data class EchoMuseUiState(
     val callPhase: CallPhase = CallPhase.IDLE,
     /** What Muse has said in the running call, as it says it. */
     val callLines: List<TalkLine> = emptyList(),
+    /** In a silent call: Muse writes an answer that appears when it is complete. */
+    val composing: Boolean = false,
     val callStartedAtMs: Long = 0L,
     /** What was said here, also before this call. */
     val talk: List<TalkLine> = emptyList(),
@@ -1449,6 +1451,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 approvalPending = false,
                 activity = null,
                 callLines = emptyList(),
+                composing = false,
                 talk = emptyList(),
                 shared = emptyList(),
                 setupOverrideStep = 2,
@@ -1490,6 +1493,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 it.copy(
                     callPhase = CallPhase.LISTENING,
                     callLines = emptyList(),
+                composing = false,
                     callStartedAtMs = System.currentTimeMillis(),
                     micRms = 1100,
                 )
@@ -1501,6 +1505,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                         callPhase = CallPhase.IDLE,
                         hangupSeconds = 0,
                         callLines = emptyList(),
+                composing = false,
                         setupOverrideStep = null,
                         errorSeverity = ErrorSeverity.NONE,
                         errorMessage = "",
@@ -1563,6 +1568,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     callPhase = CallPhase.CONNECTING,
                     hangupSeconds = 0,
                     callLines = emptyList(),
+                composing = false,
                     callStartedAtMs = System.currentTimeMillis(),
                     liveVideoActive = false,
                     videoTransport = "",
@@ -1770,8 +1776,9 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 val captions = CallCaptions { _state.value.callVoice == CallVoice.SILENT }
                 fun showCaptions() {
                     val now = captions.shown()
+                    val hiding = captions.hiding()
                     _state.update { s ->
-                        if (isCallGenActive(callGen) && s.callPhase != CallPhase.IDLE) s.copy(callLines = now) else s // the phase follows the sound
+                        if (isCallGenActive(callGen) && s.callPhase != CallPhase.IDLE) s.copy(callLines = now, composing = hiding) else s // the phase follows the sound
                     }
                 }
                 activeSilenceTimer = silenceTimer
@@ -1828,7 +1835,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                                     }
                                 }
                                 is VoiceCallEvent.AudioLevel -> {
-                                    if (!ev.speaking && !ev.thinking && captions.stopped()) showCaptions()
+                                    if (!ev.speaking && !ev.thinking && captions.stopped(System.currentTimeMillis())) showCaptions()
                                     _state.update { s ->
                                         if (!isCallGenActive(callGen) || s.callPhase == CallPhase.IDLE) s
                                         else {
@@ -2771,6 +2778,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 approvalPending = false,
                 activity = null,
                 callLines = emptyList(),
+                composing = false,
                 talk = emptyList(),
                 shared = emptyList(),
                 setupOverrideStep = if (s.hasSdkToken) 2 else 1,

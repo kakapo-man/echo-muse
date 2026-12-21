@@ -24,9 +24,13 @@ class CallCaptionsTest {
     @Test
     fun anAnswerCutShortIsNotLost() {
         captions.delta("a", "途中", 1)
-        assertTrue(captions.stopped())
+        assertTrue(captions.hiding())
+        assertFalse(captions.stopped(40)) // between two words
+        assertEquals(emptyList<String>(), shown())
+        assertTrue(captions.stopped(4_001))
+        assertFalse(captions.hiding())
         assertEquals(listOf("途中"), shown())
-        assertFalse(captions.stopped())
+        assertFalse(captions.stopped(4_002))
     }
 
     @Test
@@ -34,6 +38,6 @@ class CallCaptionsTest {
         quiet = false
         captions.delta("a", "晴れ", 1)
         assertEquals(listOf("晴れ"), shown())
-        assertFalse(captions.stopped())
+        assertFalse(captions.stopped(9_000))
     }
 }

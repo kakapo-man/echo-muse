@@ -289,7 +289,6 @@ class MainActivity : Activity() {
     private lateinit var imageView: ImageView
     private lateinit var imageCaption: TextView
     private lateinit var messageBadge: TextView
-    private lateinit var activityView: TextView
     private var lastStandby: EchoMuseUiState? = null
     private var stretchUntil = 0L
     private var nextStretch = 0L
@@ -373,6 +372,7 @@ class MainActivity : Activity() {
         private const val REQ_PERMISSIONS = 2001
         private const val STRETCH_MS = 4_900L // the waking clip once
         private const val BROWSER_HEIGHT = 60
+        private const val DOING_HOLD_MS = 900L
         private const val CLIP_SETTLE_MS = 600L // a pause between two sentences is no reason to switch
     }
 
@@ -926,16 +926,6 @@ class MainActivity : Activity() {
             visibility = View.GONE
         }
         portrait.place(messageBadge, 304, 340, 28, 24)
-        activityView = label("", 17, true).apply {
-            background = roundedBg(0xFFFFD38A.toInt(), 17f)
-            setTextColor(ink)
-            setPadding(16, 0, 16, 0)
-            isSingleLine = true
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            visibility = View.GONE
-        }
-        portrait.addView(activityView, FrameLayout.LayoutParams(WRAP_CONTENT, 34, Gravity.CENTER_HORIZONTAL).apply { topMargin = 6 })
-        activityView.maxWidth = 300
         walk = StandbyMotion(panel, lake, shade, portrait, clock, listOf(gear, standbyNightBtn, brand))
     }
 
@@ -1311,7 +1301,7 @@ class MainActivity : Activity() {
         renderCard(st.card, stage)
         imagePanel.visibility = if (st.image != null && stage != ScreenStage.SETUP) View.VISIBLE else View.GONE
         if (st.image !== renderedImage) renderImage(st.image)
-        renderBrowser(st.browser, stage)
+        renderDoing(st, stage)
         if (settingsOverlay.visibility == View.VISIBLE) renderSettings(st)
     }
 
@@ -1336,19 +1326,61 @@ class MainActivity : Activity() {
         pagesView.scrollTo(0, 0)
     }
 
-    /** Above the avatar, which works meanwhile. The page itself is shown only when asked for. */
-    private fun renderBrowser(task: BrowserTask?, stage: ScreenStage) {
-        val visible = task != null && stage != ScreenStage.SETUP
-        browserPanel.visibility = if (visible) View.VISIBLE else View.GONE
-        if (task == null || !visible) return
-        val (x, y, w) = if (stage == ScreenStage.CALL) Triple(14, 66, 340) else Triple(596, 8, 348)
-        (browserPanel.layoutParams as FrameLayout.LayoutParams).let {
-            if (it.leftMargin != x) browserPanel.layoutParams = FrameLayout.LayoutParams(w, BROWSER_HEIGHT).apply { leftMargin = x; topMargin = y }
+    /** What Muse is doing, for the panel above it: a heading, details, and whether it goes on. */
+    private data class Doing(val heading: String, val details: String, val running: Boolean, val page: Boolean)
+
+    private fun doing(st: EchoMuseUiState): Doing? {
+        val task = st.browser
+        val activity = st.activity
+        return when {
+            task?.finished == false -> Doing("検索中" + if (task.steps > 0) "  ${task.steps}手目" else "",
+                task.title.ifEmpty { task.site }.ifEmpty { "ページを開いています" }, running = true, page = task.screenshot != null)
+            st.composing && st.callPhase != CallPhase.IDLE -> Doing("返事を書いています", "", running = true, page = false)
+            activity != null -> Doing(
+                when (activity.code) {
+                    AvatarSync.CLIP_MAKING -> "作っています"
+                    "responding" -> "返事を書いています"
+                    else -> "作業中"
+                },
+                // Muse sends this when it has nothing more to say about its work.
+                activity.text.takeUnless { it.trim().lowercase().removePrefix("is ") in setOf("working", "responding") }.orEmpty(),
+                running = true, page = task?.screenshot != null,
+            )
+            task != null -> Doing("検索が終わりました", task.title.ifEmpty { task.site }, running = false, page = task.screenshot != null)
+            else -> null
         }
-        browserSpinner.visibility = if (task.finished) View.GONE else View.VISIBLE
-        browserOpen.visibility = if (task.screenshot != null) View.VISIBLE else View.GONE
-        val state = if (task.finished) "検索が終わりました" else "検索中" + if (task.steps > 0) "  ${task.steps}手目" else ""
-        val text = state + "\n" + task.title.ifEmpty { task.site }.ifEmpty { "ページを開いています" }
+    }
+
+    private var lastDoing: Doing? = null
+    private var doingEndedAt = 0L
+
+    /** Above the avatar, which works meanwhile. The page itself is shown only when asked for. */
+    private fun renderDoing(st: EchoMuseUiState, stage: ScreenStage) {
+        val now = SystemClock.uptimeMillis()
+        var shown = doing(st)
+        if (shown != null) {
+            lastDoing = shown
+            doingEndedAt = 0L
+        } else if (lastDoing != null) {
+            // Between two steps Muse is idle for a moment; the panel must not blink.
+            if (doingEndedAt == 0L) {
+                doingEndedAt = now
+                browserPanel.postDelayed({ if (resumed) renderState(EchoMuseRuntime.state.value) }, DOING_HOLD_MS + 20)
+            }
+            if (now - doingEndedAt < DOING_HOLD_MS) shown = lastDoing else lastDoing = null
+        }
+        val visible = shown != null && stage != ScreenStage.SETUP
+        browserPanel.visibility = if (visible) View.VISIBLE else View.GONE
+        if (shown == null || !visible) return
+        // On the standby screen Muse walks from side to side.
+        val (x, y, w) = if (stage == ScreenStage.CALL) Triple(14, 66, 340)
+            else Triple(((standbyPrimaryCard.parent as View).x.toInt() - 8).coerceIn(8, 604), 8, 348)
+        (browserPanel.layoutParams as FrameLayout.LayoutParams).let {
+            if (it.leftMargin != x || it.topMargin != y) browserPanel.layoutParams = FrameLayout.LayoutParams(w, BROWSER_HEIGHT).apply { leftMargin = x; topMargin = y }
+        }
+        browserSpinner.visibility = if (shown.running) View.VISIBLE else View.GONE
+        browserOpen.visibility = if (shown.page) View.VISIBLE else View.GONE
+        val text = listOf(shown.heading, shown.details).filter { it.isNotEmpty() }.distinct().joinToString("\n")
         if (browserText.text.toString() != text) browserText.text = text
     }
 
@@ -1404,8 +1436,6 @@ class MainActivity : Activity() {
         pinnedNoticeView.visibility = if (st.pinnedNotice.isEmpty()) View.GONE else View.VISIBLE
         spreadColumn()
         renderMessage(st)
-        activityView.visibility = if (st.activity != null && st.browser == null) View.VISIBLE else View.GONE
-        activityView.text = st.activity?.text?.ifEmpty { "作業中" }
         linkStatusView.text = if (st.linkConnected) "" else st.linkStatusText
         weatherView.update(st.weather, LocalDateTime.now())
         val hasAvatar = st.errorSeverity == ErrorSeverity.NONE && st.avatarAssets.hasAnyMedia
@@ -1445,9 +1475,6 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun workLabel(st: EchoMuseUiState): String =
-        st.activity?.text?.ifEmpty { null } ?: if (st.browser?.finished == false) "検索しています" else if (st.workingHere) "作業しています" else "考えています"
-
     private fun voiceName(voice: CallVoice) = when (voice) {
         CallVoice.ON -> "声あり"
         CallVoice.MUTED -> "声なし"
@@ -1470,8 +1497,8 @@ class MainActivity : Activity() {
         callHeaderText.text = when (st.callPhase) {
             CallPhase.CONNECTING -> "接続中"
             CallPhase.WAKING_VM -> "起動しています（通常5〜15秒）"
-            CallPhase.LISTENING -> if (st.workingHere) workLabel(st) else if (countdown) "あと${st.hangupSeconds}秒で終了　話すと続きます" else "聞いています"
-            CallPhase.THINKING -> workLabel(st)
+            CallPhase.LISTENING -> if (st.workingHere || st.composing) "聞いています（作業中）" else if (countdown) "あと${st.hangupSeconds}秒で終了　話すと続きます" else "聞いています"
+            CallPhase.THINKING -> "考えています"
             CallPhase.SPEAKING -> if (st.callVoice != CallVoice.ON) "${st.museName} が答えています" else "${st.museName} が話しています"
             CallPhase.IDLE -> ""
         }

@@ -55,6 +55,8 @@ Muse からのメッセージ（`protocol/ChatFeed.kt`, `ChatInbox.kt`）: `/cha
 
 通話の答え方（`CallVoice`, `EchoMuseRuntime.setCallVoice`）は3つ。通話画面の左上のボタンを押すたびに切り替わり、設定でも選べ、次の通話でも続く。「声あり」。「声なし」＝音量だけ0にして流し続けるので、字幕の進み方は同じ。「サイレント」＝音声は捨て（再生を待たずに次を話せる）、返事は `protocol/CallCaptions.kt` が書き終わりまで隠して全文を一度に出し、読む時間のぶん無言で切れるまでを延ばす。声あり以外では通話の合図音も鳴らさない。`sound.play` と音楽は消さない。作った音声で通話を試す: `chat.voice_file` と同じ WAV を置き name=`call.voice_file`（試験中は部屋のマイクの音を送らない）。
 
+Muse が今していること（`MainActivity.doing` / `renderDoing`）: 検索も、ほかの作業（`agent.status`）も、サイレントで返事を書いている間も、Muse の頭の上の同じ枠に出す（待機・通話とも）。頼んだ作業が終わったあとの返事には `response.created` が来ないので、返事の途中かどうかは `openResponse` では分からない。`CallCaptions` は文字が4秒止まったことで判断する。
+
 選択肢（`protocol/OptionQuestion.kt`, `EchoMuseService.askOption`）: Muse がチャットで出す選択肢ボタン（メッセージの `widgets` の `kind=option`）を、`display.ask` と同じカードで出す。押すと `/chat/stream`（`message_origin.kind=options_widget`）で答え、`/widgets/state` で回答済みにする。この Echo から頼んだ時だけ。10分で閉じ、スマホで答えても閉じる。`display.ask` は Muse が自分でその命令を選んだ時だけの別の仕組み。
 許可待ち: 待機画面のチャット欄と、通話画面の会話の上の帯で知らせる。許可そのものは Echo からできない（SDK に窓口がない。SDK には通話で声で許可できるとあるが、Gmail の送信では効かなかった。2026-12-21 ユーザーが確認）。
 
@@ -65,7 +67,7 @@ Muse からのメッセージ（`protocol/ChatFeed.kt`, `ChatInbox.kt`）: `/cha
 
 通話画面の会話（`protocol/TalkLog.kt`, `MainActivity.renderCall`）: この Echo で話した会話を最大60件、灰色の小さい字で載せる（あなたの言葉は緑）。出した画像（見本つき）・音声・YouTube も同じ流れの中に並び、押すと開く（YouTube は音を拾うので通話を切ってから）。見本は `cache/thumbs/`。元は `/chat/history` と `/chat/subscribe` で、`chat_context.device_id` がこの Echo のものだけ（スマホの会話は出さない）。今の通話の Muse の言葉は字幕（`callLines`）から出す。通話が終わって2秒後に履歴を読み直して埋める。画面に触ると、通話が自動で切れるまでの時間が延びる。ログは `talk line, user=…`。
 
-アバターの動き（`protocol/AvatarSync.kt`, `MainActivity.standbyClip` / `renderCall`）: 動画はすべて Muse の `/api/gadget/identity` から届くもの。`agent.status` の `activity_code` で切り替え、`activity_text` を頭の上に出す。作業中＝`working`、`making_something`＝光る玉、作り終わり＝`milestone_level_up`（星とマント）、ほかの作業の終わり・新着・許可待ち・2〜5分ごと＝`waking`（伸び）、通話で Muse が話す時＝`call_idle`（縦長なので正方形に切り抜く）。通話の段階は実際に音が出ているかで決める（返事が開いたまま黙って作業している間は「考えています」）。`connecting` は `idle` と、`waiting_for_subagents` は `working` と同じ動画なので使わない（2026-12-21 時点）。
+アバターの動き（`protocol/AvatarSync.kt`, `MainActivity.standbyClip` / `renderCall`）: 動画はすべて Muse の `/api/gadget/identity` から届くもの。`agent.status` の `activity_code` で切り替え、`activity_text` を頭の上の枠に出す。作業中＝`working`、`making_something`＝光る玉、作り終わり＝`milestone_level_up`（星とマント）、ほかの作業の終わり・新着・許可待ち・2〜5分ごと＝`waking`（伸び）、通話で Muse が話す時＝`call_idle`（縦長なので正方形に切り抜く）。通話の段階は実際に音が出ているかで決める（返事が開いたまま黙って作業している間は「考えています」）。`connecting` は `idle` と、`waiting_for_subagents` は `working` と同じ動画なので使わない（2026-12-21 時点）。
 
 Bluetooth で曲名は出るのに音が出ない時: `dumpsys bluetooth_manager` の「A2DP Sink State」の Active peer が、つながっている iPhone と違うアドレスのままになっている（音が捨てられる）。`adb shell am force-stop com.android.bluetooth` で消え、自動で再起動する。その後 iPhone からつなぎ直す。`svc bluetooth disable` は Killed になり効かない。
 
