@@ -78,6 +78,14 @@ class AppSkillsTest {
     }
 
     @Test
+    fun imageNeedsPathAndSaneDuration() {
+        assertEquals(ParseResult.Ok(SkillAction.ShowImage("/a b.png", "猫", 5)), parse("display.show_image", """{"path":"/a b.png","caption":"猫","duration_ms":5000}"""))
+        assertEquals(ParseResult.Ok(SkillAction.ShowImage("a.png", "", null)), parse("display.show_image", """{"path":"a.png"}"""))
+        invalid("display.show_image", """{"path":"/"}""")
+        invalid("display.show_image", """{"path":"a.png","duration_ms":10}""")
+    }
+
+    @Test
     fun musicNeedsServiceAndQuery() {
         assertEquals(ParseResult.Ok(SkillAction.PlayMusic(MusicApp.AMAZON, "Lemon")), parse("music.play", """{"query":"Lemon","service":"amazon"}"""))
         assertEquals(ParseResult.Ok(SkillAction.PlayMusic(MusicApp.APPLE, "Lemon")), parse("music.play", """{"query":"Lemon","service":"Apple"}"""))

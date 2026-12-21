@@ -8,6 +8,8 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
+import android.graphics.BitmapFactory
+import android.graphics.Bitmap
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioRecord
@@ -59,6 +61,7 @@ import jp.nuits.echomuse.audio.AndroidPcm24kTrack
 import jp.nuits.echomuse.audio.EarconPlayer
 import jp.nuits.echomuse.ble.AndroidBlePairingServer
 import jp.nuits.echomuse.protocol.MuseActivity
+import jp.nuits.echomuse.protocol.VmFiles
 import jp.nuits.echomuse.protocol.ChatFeed
 import jp.nuits.echomuse.protocol.ChatInbox
 import jp.nuits.echomuse.protocol.ChatMessage
@@ -115,6 +118,9 @@ enum class ErrorSeverity {
     AUTH_REQUIRED,
 }
 
+/** A picture from Muse shown over the whole screen. */
+class ShownImage(val bitmap: Bitmap, val caption: String, val id: Long)
+
 data class EchoMuseUiState(
     val initialized: Boolean = false,
     val hasMicPermission: Boolean = false,
@@ -150,6 +156,7 @@ data class EchoMuseUiState(
     val activity: MuseActivity? = null,
     val card: DisplayCard? = null,
     val cardAnswer: CardAnswer? = null,
+    val image: ShownImage? = null,
     val weather: WeatherReport? = null,
     val nightDimEnabled: Boolean = false,
     val videoCallEnabled: Boolean = false,
@@ -300,6 +307,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 - Supports `music.play` for Apple Music and Amazon Music, only when the user names one of them. Both are heavy on this 1 GB device; `youtube.play` is the default for music.
 - Supports `display.home` to bring this Muse screen back after another app was opened.
 - Supports `display.show` for a card with text or a list, and `display.ask` for a question with tap buttons (waits up to 60 seconds). Prefer them when content is easier to read than to hear. A tap can come from anyone at the screen and does not replace Muse's own approval steps.
+- Supports `display.show_image` to show a picture from your machine full screen, e.g. one you just made for the user. Use it whenever the user asks to see a picture on this device.
 - The standby screen shows an hourly weather chart. `weather.set_place` changes its city and `weather.open` opens the detailed Yahoo! Japan page."""
 
     fun initialize(context: Context) {
@@ -340,6 +348,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
     }
 
     private const val PREF_VIDEO_CALL = "video_call"
+    private const val PREF_CHAT_READ_AT = "chat_read_at"
     private fun uiPrefs(ctx: Context) = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE)
 
     /** Closes the card on screen; [choice] is the tapped button, or null for the close button. */
@@ -378,7 +387,41 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         }
 
         override fun weatherUrl(): String = weatherPageUrl()
+
+        override fun showImage(path: String, caption: String, seconds: Int?): String? {
+            val session = activeControlLink.get()?.session?.takeIf { it.isReadyAndOpen } ?: return "not connected"
+            val bytes = try {
+                runBlocking { withTimeoutOrNull(50_000L) { VmFiles.read(session, path, MAX_IMAGE_BYTES) } } ?: return "download timed out"
+            } catch (e: VmFiles.HttpException) {
+                return if (e.status == 404) "no file at this path" else "download refused with HTTP ${e.status}"
+            } catch (e: java.io.IOException) {
+                return e.message ?: "download failed"
+            }
+            val bitmap = decodeForScreen(bytes) ?: return "the file is not a JPEG, PNG or WebP picture"
+            val id = nextCardId.incrementAndGet()
+            _state.update { it.copy(image = ShownImage(bitmap, caption, id)) }
+            wakeDisplayAndBringToFront()
+            if (seconds != null) scope.launch { delay(seconds * 1000L); closeImage(id) }
+            return null
+        }
     }
+
+    private const val MAX_IMAGE_BYTES = 8 * 1024 * 1024
+
+    /** Decoded no larger than needed: this device has about 1 GB of memory. */
+    private fun decodeForScreen(bytes: ByteArray): Bitmap? {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        if (options.outWidth <= 0 || options.outHeight <= 0) return null
+        options.inJustDecodeBounds = false
+        options.inSampleSize = 1
+        while (options.outWidth / (options.inSampleSize * 2) >= 960 || options.outHeight / (options.inSampleSize * 2) >= 960) {
+            options.inSampleSize *= 2
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    }
+
+    fun closeImage(id: Long) = _state.update { if (it.image?.id == id) it.copy(image = null) else it }
 
     /** Runs a Muse command from `adb shell am broadcast` for testing without talking to Muse. */
     internal fun runSkillFromAdmin(name: String, params: String) {
@@ -407,6 +450,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 val session = link?.session?.takeIf { it.isReadyAndOpen }
                 if (link != null && session != null) {
                     try {
+                        loadChatHistory(session, link.ownerKey)
                         ChatFeed.follow(session) { handleChatEvent(it, link.ownerKey) }
                     } catch (e: CancellationException) {
                         throw e
@@ -436,17 +480,10 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 )
             }
             is ChatInbox.Update.Message -> {
-                // What Muse says in a call is already on the call screen.
-                val inCall = _state.value.callPhase != CallPhase.IDLE
-                Log.i(TAG, "chat message from Muse, shown=${!inCall}")
-                val message = update.message.copy(text = sanitizeDisplayText(update.message.text).trim())
-                if (!inCall && message.text.isNotEmpty()) _state.update {
-                    if (ownerKey != null && it.pairedOwnerKey != ownerKey) it
-                    else it.copy(
-                        chatMessages = (listOf(message) + it.chatMessages).take(MAX_CHAT_MESSAGES),
-                        unreadMessages = (it.unreadMessages + 1).coerceAtMost(MAX_CHAT_MESSAGES),
-                    )
-                }
+                // What Muse says in a call is already on the call screen; a reminder is not.
+                val shown = update.scheduled || _state.value.callPhase == CallPhase.IDLE
+                Log.i(TAG, "chat message from Muse, scheduled=${update.scheduled} shown=$shown")
+                if (shown) addChatMessages(listOf(update.message), ownerKey)
             }
             ChatInbox.Update.Answer -> Log.i(TAG, "chat answer to the owner, not shown")
         }
@@ -454,8 +491,42 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 
     private const val MAX_CHAT_MESSAGES = 20
 
+    /** Messages newer than the last time the list was opened count as unread. */
+    private fun addChatMessages(messages: List<ChatMessage>, ownerKey: String?) {
+        val shown = messages.map { it.copy(text = sanitizeDisplayText(it.text).trim()) }.filter { it.text.isNotEmpty() }
+        val readAt = appContext?.let { uiPrefs(it).getLong(PREF_CHAT_READ_AT, 0L) } ?: 0L
+        _state.update { s ->
+            if (ownerKey != null && s.pairedOwnerKey != ownerKey) return@update s
+            val all = (shown + s.chatMessages).sortedByDescending { it.atMs }.take(MAX_CHAT_MESSAGES)
+            s.copy(chatMessages = all, unreadMessages = all.count { it.atMs > readAt })
+        }
+    }
+
+    private fun markChatRead(atMs: Long) {
+        appContext?.let { uiPrefs(it).edit().putLong(PREF_CHAT_READ_AT, atMs).apply() }
+    }
+
+    /** Fills the list after a restart, and with what arrived while the Echo was offline. */
+    private suspend fun loadChatHistory(session: LinkSession, ownerKey: String) {
+        try {
+            val events = ChatFeed.history(session)
+            val messages = synchronized(chatInbox) { events.mapNotNull { chatInbox.feed(it, 0L) } }
+                .filterIsInstance<ChatInbox.Update.Message>().map { it.message }
+            Log.i(TAG, "chat history: ${events.size} events, ${messages.size} new messages")
+            // The first history ever is old news.
+            val firstTime = appContext?.let { !uiPrefs(it).contains(PREF_CHAT_READ_AT) } ?: false
+            if (firstTime) markChatRead(System.currentTimeMillis())
+            addChatMessages(messages, ownerKey)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "chat history: ${e.message}")
+        }
+    }
+
     /** Lists the latest messages in full on a card and marks them as read. */
     fun openChatMessages() {
+        _state.value.chatMessages.firstOrNull()?.let { markChatRead(it.atMs) }
         val id = nextCardId.incrementAndGet()
         _state.update { s ->
             val card = DisplayCard(
@@ -572,6 +643,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 },
                 pinnedNotice = if (sameOwner) prev.pinnedNotice else "",
                 card = if (sameOwner) prev.card else null,
+                image = if (sameOwner) prev.image else null,
                 chatMessages = if (sameOwner) prev.chatMessages else emptyList(),
                 unreadMessages = if (sameOwner) prev.unreadMessages else 0,
                 approvalPending = sameOwner && prev.approvalPending,
@@ -842,6 +914,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 avatarAssets = AvatarAssets(),
                 pinnedNotice = "",
                 card = null,
+                image = null,
                 chatMessages = emptyList(),
                 unreadMessages = 0,
                 approvalPending = false,
@@ -1928,6 +2001,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     },
                     pinnedNotice = if (sameOwner) prev.pinnedNotice else "",
                 card = if (sameOwner) prev.card else null,
+                image = if (sameOwner) prev.image else null,
                 chatMessages = if (sameOwner) prev.chatMessages else emptyList(),
                 unreadMessages = if (sameOwner) prev.unreadMessages else 0,
                 approvalPending = sameOwner && prev.approvalPending,
@@ -2150,6 +2224,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 museName = "Muse",
                 pinnedNotice = "",
                 card = null,
+                image = null,
                 chatMessages = emptyList(),
                 unreadMessages = 0,
                 approvalPending = false,

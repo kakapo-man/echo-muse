@@ -262,6 +262,9 @@ class MainActivity : Activity() {
     private val nowPlaying by lazy { NowPlayingSource(this, ::renderNowPlaying) }
     private lateinit var linkStatusView: TextView
     private lateinit var messageView: TextView
+    private lateinit var imagePanel: FrameLayout
+    private lateinit var imageView: ImageView
+    private lateinit var imageCaption: TextView
     private lateinit var messageBadge: TextView
     private lateinit var activityView: TextView
     private var lastStandby: EchoMuseUiState? = null
@@ -568,6 +571,7 @@ class MainActivity : Activity() {
             return
         }
         val st = EchoMuseRuntime.state.value
+        st.image?.let { return EchoMuseRuntime.closeImage(it.id) }
         when (st.effectiveStage) {
             ScreenStage.CALL -> {
                 EchoMuseRuntime.hangupCall("back_button")
@@ -664,6 +668,24 @@ class MainActivity : Activity() {
         rootFrame.addView(callContainer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         rootFrame.addView(setupContainer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         rootFrame.place(cardPanel, 486, 16, 458, 448)
+        imagePanel = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            visibility = View.GONE
+            contentDescription = "画像を閉じる"
+            setOnClickListener { EchoMuseRuntime.state.value.image?.let { EchoMuseRuntime.closeImage(it.id) } }
+            imageView = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+            addView(imageView, MATCH_PARENT, MATCH_PARENT)
+            imageCaption = label("", 22).apply {
+                background = roundedBg(0xB3000000.toInt(), 20f)
+                setPadding(22, 8, 22, 8)
+                maxLines = 2
+            }
+            addView(
+                imageCaption,
+                FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = 22 },
+            )
+        }
+        rootFrame.addView(imagePanel, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         rootFrame.addView(settingsOverlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         rootFrame.addView(perimeterView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         rootFrame.addView(dimScrimView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -1178,6 +1200,10 @@ class MainActivity : Activity() {
             ScreenStage.SETUP -> renderSetup(st)
         }
         renderCard(st.card, stage)
+        imagePanel.visibility = if (st.image != null && stage != ScreenStage.SETUP) View.VISIBLE else View.GONE
+        imageView.setImageBitmap(st.image?.bitmap)
+        imageCaption.text = st.image?.caption
+        imageCaption.visibility = if (st.image?.caption.isNullOrEmpty()) View.GONE else View.VISIBLE
         if (settingsOverlay.visibility == View.VISIBLE) renderSettings(st)
     }
 

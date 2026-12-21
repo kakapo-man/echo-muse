@@ -38,13 +38,14 @@ README は Windows 前提（`gradlew.bat`, `pwsh`）だが、ここでは **WSL�
 | `display.home` | Muse の画面に戻って | 既存の `wakeDisplayAndBringToFront()` |
 | `display.show` | 買い物リストを画面に出して | 文章と一覧のカード（`DisplayCard`）。ユーザーが閉じるまで表示 |
 | `display.ask` | 画面のボタンで選ばせて | 2〜4個のボタン。最大60秒待って `{answered, choice}` を返す。Muse 本体の送信許可の代わりにはならない |
+| `display.show_image` | 猫の絵を描いて Echo に出して | Muse のパソコン上の画像を `GET /fs/raw/<path>`（`protocol/VmFiles.kt`）で受け取り全画面表示。タップか `duration_ms` で閉じる |
 | `music.play` | Apple Music で〇〇 / Amazon Music で〇〇 | サービス名を言われた時だけ使う（既定は軽い `youtube.play`）。Apple: iTunes Search API で曲を探しリンクで開く（再生は1タップ）。Amazon: `playFromSearch` で自動再生 |
 | `weather.set_place` | 天気を名古屋市にして | 省略時は IP アドレスから現在地を推定 |
 | `weather.open` | 天気を詳しく見せて | Yahoo!天気アプリ（`jp.co.yahoo.android.weather.type1`）があればそれ、なければ市のページ |
 
 再生中の曲（`ui/NowPlaying.kt`）: 待機画面の天気の下に、曲名・アーティスト・ジャケット・前/停止/次のボタンを出す。全アプリと Bluetooth（iPhone）の MediaSession を読むので「通知へのアクセス」が必要。一時停止から約2分で消える。Muse のメモは同じ場所に優先して出る。天気は常に表示。
 
-Muse からのメッセージ（`protocol/ChatFeed.kt`, `ChatInbox.kt`）: `/chat/subscribe` を購読し、Muse が自発的に送ったものだけを出す。最新の1件を Muse の下のチャット欄に常に出し、右上の赤い印に新着の件数を出す。押すと最近20件の全文が開いて既読になる（アプリを起動し直すと消える）。スマホで打った質問への返事は、部屋の人に見えるので出さない。判定は返信先 ID、なければ直前90秒以内にユーザーの発言があるか。過去分は届かず、つないだ後の新着だけ。`agent.status` の `needs_approval` と `approvals.snapshot` で許可待ちも出す。本物での動作はユーザーが確認済み（ログ `EchoMuse` に `chat message` / `chat answer` と出る。本文は記録しない）。見本を出す: 上の ACTION_RUN_SKILL で name=`chat.event`、params にイベントの JSON。
+Muse からのメッセージ（`protocol/ChatFeed.kt`, `ChatInbox.kt`）: `/chat/subscribe` を購読し、Muse が自発的に送ったものだけを出す。最新の1件を Muse の下のチャット欄に常に出し、右上の赤い印に新着の件数を出す。押すと最近20件の全文が開いて既読になる。つながるたびに `GET /chat/history?limit=100` で読み直すので、再起動や切断中の分も戻る（保存するのは既読の時刻 `chat_read_at` だけ。本文は保存しない）。スマホで打った質問への返事は、部屋の人に見えるので出さない。判定は返信先 ID、なければ直前90秒以内にユーザーの発言があるか。予約の知らせは `metadata.message_kind=scheduled_delivery`（通話中に頼むと `voice_call_id` も付くので先に判定）、通話で話した言葉は `source` が `runtime.voice…`。`agent.status` の `needs_approval` と `approvals.snapshot` で許可待ちも出す。本物での動作はユーザーが確認済み（ログ `EchoMuse` に `chat message` / `chat answer` と出る。本文は記録しない）。見本を出す: 上の ACTION_RUN_SKILL で name=`chat.event`、params にイベントの JSON。
 
 アバターの動き（`protocol/AvatarSync.kt`, `MainActivity.standbyClip` / `renderCall`）: 動画はすべて Muse の `/api/gadget/identity` から届くもの。`agent.status` の `activity_code` で切り替え、`activity_text` を頭の上に出す。作業中＝`working`、`making_something`＝光る玉、作り終わり＝`milestone_level_up`（星とマント）、ほかの作業の終わり・新着・許可待ち・2〜5分ごと＝`waking`（伸び）、通話で Muse が話す時＝`call_idle`（縦長なので正方形に切り抜く）。通話の段階は実際に音が出ているかで決める（返事が開いたまま黙って作業している間は「考えています」）。`connecting` は `idle` と、`waiting_for_subagents` は `working` と同じ動画なので使わない（2026-12-21 時点）。
 
@@ -60,7 +61,7 @@ Bluetooth で曲名は出るのに音が出ない時: `dumpsys bluetooth_manager
 話しかけずに試す（adb 専用。結果は logcat の `EchoMuse`）:
 `adb shell "am broadcast -n jp.nuits.echomuse/.service.AdminCommandReceiver -a jp.nuits.echomuse.ACTION_RUN_SKILL --es name display.show --es params '{\"title\":\"a\",\"body\":\"b\"}'"`
 
-天気（`weather/`, `ui/WeatherView.kt`）: iOS の Yahoo!天気ウィジェットに合わせた表示（ユーザーの希望で画面の1/4まで。今は 540x168＝約20%で固定）。点線は24時間前の気温。夜間モードでは暗い色。予報は Open-Meteo、現在地は ipwho.is（Echo に GPS もネットワーク測位もないため）、市町村コードは国土地理院、詳細ページは Yahoo。30分ごとに更新し、場所は `files/weather-place.json` に保存。Muse のメモ（`display.card`）がある間は天気の代わりにメモを出す。
+天気（`weather/`, `ui/WeatherView.kt`）: iOS の Yahoo!天気ウィジェットに合わせた表示（ユーザーの希望で画面の1/4まで。今は 440x168＝約16%で固定。濃い色で背景が透ける見た目が好み）。点線は24時間前の気温。予報は Open-Meteo、現在地は ipwho.is（Echo に GPS もネットワーク測位もないため）、市町村コードは国土地理院、詳細ページは Yahoo。30分ごとに更新し、場所は `files/weather-place.json` に保存。Muse のメモ（`display.card`）がある間は天気の代わりにメモを出す。
 
 調べて分かった制約:
 - 裏から他アプリを開くには `appops set jp.nuits.echomuse SYSTEM_ALERT_WINDOW allow` が必要（実機では許可済み。アプリを消して入れ直したらやり直す）。

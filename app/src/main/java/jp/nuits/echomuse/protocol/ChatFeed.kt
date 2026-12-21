@@ -9,6 +9,26 @@ import java.io.IOException
 object ChatFeed {
     private const val MAX_EVENT_BYTES = 256 * 1024
 
+    private const val HISTORY = 100
+
+    /** The latest events of the main chat, oldest first, in the form [follow] gives them. */
+    suspend fun history(session: LinkSession): List<JSONObject> {
+        val (status, body) = session.request("GET", "/chat/history?limit=$HISTORY")
+        if (status !in 200..299) throw IOException("chat history: HTTP $status")
+        return parseHistory(String(body, Charsets.UTF_8))
+    }
+
+    internal fun parseHistory(body: String): List<JSONObject> {
+        val rows = JSONObject(body).optJSONObject("result")?.optJSONArray("chat_events") ?: return emptyList()
+        return (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
+            .filter { it.optJSONObject("payload") != null && it.optLong("occurred_at_ms") > 0 }
+            .sortedBy { it.getLong("occurred_at_ms") }
+            .map {
+                JSONObject().put("event", it.optString("event_name")).put("ts_ms", it.getLong("occurred_at_ms"))
+                    .put("payload", it.getJSONObject("payload"))
+            }
+    }
+
     /** Returns when Muse closes the subscription. Without a session id it follows the main chat. */
     suspend fun follow(session: LinkSession, onEvent: (JSONObject) -> Unit) {
         val stream = session.openStreamRequest(

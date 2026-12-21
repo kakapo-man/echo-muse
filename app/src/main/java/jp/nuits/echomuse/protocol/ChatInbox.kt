@@ -24,7 +24,8 @@ data class MuseActivity(val code: String, val text: String)
  */
 class ChatInbox {
     sealed interface Update {
-        data class Message(val message: ChatMessage) : Update
+        /** [scheduled]: a reminder or another delivery planned earlier. */
+        data class Message(val message: ChatMessage, val scheduled: Boolean = false) : Update
         data class Approval(val pending: Boolean) : Update
 
         /** [activity] is null while Muse is not working. */
@@ -69,9 +70,15 @@ class ChatInbox {
                 if (text.isEmpty() || id in finished) return null
                 finished.addBounded(id)
                 drafts.remove(id)
+                // A reminder asked for in a call still names that call, so it is recognised first.
+                if (payload.optJSONObject("metadata")?.text("message_kind") == "scheduled_delivery") {
+                    return Update.Message(ChatMessage(text.take(MAX_TEXT), at), scheduled = true)
+                }
+                // Muse's words in a voice call were already heard.
+                if (payload.text("source").orEmpty().startsWith("runtime.voice")) return Update.Answer
                 val parent = (payload.text("reply_to_message_id") ?: payload.text("parent_message_id"))?.let(::bare)
                 // Without a parent, a message soon after the owner's own is taken as its answer.
-                val answer = if (parent != null) parent in answered else at - lastUserAtMs < ANSWER_MS
+                val answer = if (parent != null) parent in answered else at - lastUserAtMs in 0 until ANSWER_MS
                 if (answer) {
                     answered.addBounded(id) // a follow-up names the first part as its parent
                     Update.Answer

@@ -28,6 +28,9 @@ interface SkillHost {
     /** Null when the place name is unknown. */
     fun setWeatherPlace(name: String?): WeatherReport?
     fun weatherUrl(): String
+
+    /** Null when the picture is on screen, otherwise why it is not. */
+    fun showImage(path: String, caption: String, seconds: Int?): String?
 }
 
 /**
@@ -112,6 +115,8 @@ class AppSkillExecutor(
                 if (choice != null) put("choice", action.card.choices[choice])
             })
         }
+        is SkillAction.ShowImage ->
+            host.showImage(action.path, action.caption, action.seconds)?.let { fail("failed: $it") } ?: ok()
         is SkillAction.SetWeatherPlace -> host.setWeatherPlace(action.name)?.let { ok(summary(it)) }
             ?: fail("failed: place not found")
         is SkillAction.PlayMusic -> if (action.app == MusicApp.APPLE) openAppleMusic(action.query) else {

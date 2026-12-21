@@ -25,6 +25,9 @@ sealed interface SkillAction {
     /** [name] is null for the automatic location. */
     data class SetWeatherPlace(val name: String?) : SkillAction
     data object OpenWeather : SkillAction
+
+    /** [path] is a file on Muse's own machine; [seconds] is null until the user closes it. */
+    data class ShowImage(val path: String, val caption: String, val seconds: Int?) : SkillAction
     data class PlayMusic(val app: MusicApp, val query: String) : SkillAction
 }
 
@@ -65,6 +68,7 @@ object AppSkills {
     const val DISPLAY_HOME = "display.home"
     const val DISPLAY_SHOW = "display.show"
     const val DISPLAY_ASK = "display.ask"
+    const val DISPLAY_SHOW_IMAGE = "display.show_image"
     const val WEATHER_SET_PLACE = "weather.set_place"
     const val WEATHER_OPEN = "weather.open"
     const val MUSIC_PLAY = "music.play"
@@ -77,6 +81,7 @@ object AppSkills {
     private const val MAX_ITEMS = 20
     private const val MAX_ITEM = 120
     private const val MAX_CHOICE = 24
+    private const val MAX_PATH = 1024
 
     const val MAX_TIMER_SECONDS = 24 * 60 * 60
     private const val MAX_LABEL = 60
@@ -84,7 +89,7 @@ object AppSkills {
 
     val names: Set<String> = setOf(
         ALARM_SET, ALARM_SHOW, TIMER_START, TIMER_SHOW, STOPWATCH_SHOW, YOUTUBE_PLAY, MEDIA_CONTROL, DISPLAY_HOME,
-        DISPLAY_SHOW, DISPLAY_ASK, WEATHER_SET_PLACE, WEATHER_OPEN, MUSIC_PLAY,
+        DISPLAY_SHOW, DISPLAY_ASK, DISPLAY_SHOW_IMAGE, WEATHER_SET_PLACE, WEATHER_OPEN, MUSIC_PLAY,
     )
 
     /** `commands_v2` entries for link.register. Descriptions stay under 300 bytes. */
@@ -130,6 +135,15 @@ object AppSkills {
             ),
             optional = mapOf("body" to prop("string", "Details shown under the question")),
             timeoutMs = ASK_TIMEOUT_MS,
+        ),
+        DISPLAY_SHOW_IMAGE to spec(
+            "Show a picture full screen (960x480, landscape fits best) on the Echo Show 5. Save it as JPEG, PNG or WebP under 8 MB on your machine first and pass its path. A tap closes it.",
+            required = mapOf("path" to prop("string", "Path of the picture file on your machine")),
+            optional = mapOf(
+                "caption" to prop("string", "Short text under the picture"),
+                "duration_ms" to prop("integer", "Close after 1000-3600000 ms; omit to keep it until tapped"),
+            ),
+            timeoutMs = 60_000,
         ),
         WEATHER_SET_PLACE to spec(
             "Set the place of the weather chart on the standby screen. Omit place to detect the current city from the internet connection. Returns the place and today's forecast.",
@@ -202,6 +216,17 @@ object AppSkills {
                     ParseResult.Invalid("choices must be 2 to 4 different strings")
                 else -> ParseResult.Ok(
                     SkillAction.AskCard(DisplayCard(question, cleanBody(params.optString("body", "")), choices = choices)),
+                )
+            }
+        }
+        DISPLAY_SHOW_IMAGE -> {
+            val path = params.optString("path", "").trim()
+            val ms = if (params.isNull("duration_ms")) 0 else intParam(params, "duration_ms")
+            when {
+                path.trim('/').isEmpty() || path.length > MAX_PATH -> ParseResult.Invalid("path must be 1 to $MAX_PATH characters")
+                ms == null || (ms != 0 && ms !in 1_000..3_600_000) -> ParseResult.Invalid("duration_ms must be 1000-3600000")
+                else -> ParseResult.Ok(
+                    SkillAction.ShowImage(path, cleanText(params.optString("caption", ""), MAX_TITLE), (ms / 1000).takeIf { it > 0 }),
                 )
             }
         }

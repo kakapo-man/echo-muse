@@ -30,6 +30,29 @@ class ChatInboxTest {
     }
 
     @Test
+    fun historyKeepsTheRulesOfLiveEvents() {
+        fun row(name: String, at: Long, payload: String) = """{"event_name":"$name","occurred_at_ms":$at,"payload":$payload}"""
+        val rows = listOf(
+            row("message.assistant", 5_000_000, """{"message_id":"d","display_text":"声","source":"runtime.voice_direct_speech"}"""),
+            row("message.assistant", 1_020_000, """{"message_id":"e","display_text":"5分たちました","chat_context":{"voice_call_id":"v"},"metadata":{"message_kind":"scheduled_delivery"}}"""),
+            row("message.assistant", 1_010_000, """{"message_id":"b","parent_message_id":null,"display_text":"返事"}"""),
+            row("message.user", 1_000_000, """{"message_id":"a","role":"user","content":"質問"}"""),
+            row("message.assistant", 900_000, """{"message_id":"c","display_text":"お知らせ"}"""),
+            """{"event_name":"message.assistant"}""",
+        )
+        val events = ChatFeed.parseHistory("""{"ok":true,"result":{"chat_events":[${rows.joinToString(",")}]}}""")
+        val updates = events.mapNotNull { inbox.feed(it, 0) }
+        assertEquals(listOf(Update.Message(ChatMessage("お知らせ", 900_000)), Update.Answer, Update.Message(ChatMessage("5分たちました", 1_020_000), scheduled = true), Update.Answer), updates)
+        assertEquals(emptyList<Update>(), events.mapNotNull { inbox.feed(it, 0) })
+        assertEquals(emptyList<JSONObject>(), ChatFeed.parseHistory("""{"ok":false}"""))
+    }
+
+    @Test
+    fun filePathsAreEncodedPerPart() {
+        assertEquals("/fs/raw/home/me/a%20b%25%E7%8C%AB.png", VmFiles.requestPath("/home/me/a b%猫.png"))
+    }
+
+    @Test
     fun ignoresDraftsUserRowsAndSideChats() {
         assertNull(feed("message.assistant", """{"id":"a","display_text":"下書き","display_text_ready":false}"""))
         assertNull(feed("message.assistant", """{"id":"b","role":"user","content":"自分"}"""))
