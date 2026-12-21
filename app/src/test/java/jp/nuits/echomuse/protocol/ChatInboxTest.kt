@@ -92,9 +92,9 @@ class ChatInboxTest {
         fun file(id: String, mime: String) = inbox.feed(
             JSONObject("""{"event":"delta.presentation","payload":{"id":"$id","kind":"file","display_text":"題","data":{"file":{"mime":"$mime","path":"sandbox://workspace/a"}}}}"""), 0,
         ) as Update.Presentation
-        assertEquals("workspace/a", file("f1", "application/pdf").pdfPath)
+        assertEquals("workspace/a", file("f1", "application/pdf").filePath)
         assertEquals("workspace/a", file("f2", "image/png").imagePath)
-        assertNull(file("f3", "text/csv").run { pdfPath ?: imagePath })
+        assertEquals("workspace/a", file("f3", "text/csv").filePath)
     }
 
     @Test

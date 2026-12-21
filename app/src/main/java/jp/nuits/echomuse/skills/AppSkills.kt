@@ -1,5 +1,7 @@
 package jp.nuits.echomuse.skills
 
+import jp.nuits.echomuse.protocol.OfficeFile
+import jp.nuits.echomuse.protocol.OfficeReader
 import jp.nuits.echomuse.protocol.SharedEntry
 import org.json.JSONArray
 import org.json.JSONObject
@@ -29,6 +31,7 @@ sealed interface SkillAction {
 
     /** [path] is a file on Muse's own machine; [seconds] is null until the user closes it. */
     data class ShowImage(val path: String, val caption: String, val seconds: Int?) : SkillAction
+    data class ShowDocument(val path: String, val title: String) : SkillAction
     data class PlaySound(val path: String, val title: String) : SkillAction
 
     /** At most one is given, in percent; with neither the volume is only reported. */
@@ -92,6 +95,7 @@ object AppSkills {
     const val DISPLAY_SHOW = "display.show"
     const val DISPLAY_ASK = "display.ask"
     const val DISPLAY_SHOW_IMAGE = "display.show_image"
+    const val DOCUMENT_SHOW = "document.show"
     const val WEATHER_SET_PLACE = "weather.set_place"
     const val WEATHER_OPEN = "weather.open"
     const val MUSIC_PLAY = "music.play"
@@ -114,7 +118,7 @@ object AppSkills {
 
     val names: Set<String> = setOf(
         ALARM_SET, ALARM_SHOW, TIMER_START, TIMER_SHOW, STOPWATCH_SHOW, YOUTUBE_PLAY, MEDIA_CONTROL, DISPLAY_HOME,
-        DISPLAY_SHOW, DISPLAY_ASK, DISPLAY_SHOW_IMAGE, WEATHER_SET_PLACE, WEATHER_OPEN, MUSIC_PLAY,
+        DISPLAY_SHOW, DISPLAY_ASK, DISPLAY_SHOW_IMAGE, DOCUMENT_SHOW, WEATHER_SET_PLACE, WEATHER_OPEN, MUSIC_PLAY,
         SOUND_PLAY, VOICE_CONFIGURE,
     )
 
@@ -169,6 +173,12 @@ object AppSkills {
                 "caption" to prop("string", "Short text under the picture"),
                 "duration_ms" to prop("integer", "Close after 1000-3600000 ms; omit to keep it until tapped"),
             ),
+            timeoutMs = 60_000,
+        ),
+        DOCUMENT_SHOW to spec(
+            "Show a document full screen on the Echo Show 5, with a Print button for the user: PDF, xlsx, docx, csv, txt or md, under 20 MB. Slides must be exported to PDF on your machine first.",
+            required = mapOf("path" to prop("string", "Path of the file on your machine")),
+            optional = mapOf("title" to prop("string", "Name of the document")),
             timeoutMs = 60_000,
         ),
         WEATHER_SET_PLACE to spec(
@@ -267,6 +277,14 @@ object AppSkills {
                 else -> ParseResult.Ok(
                     SkillAction.ShowImage(path, cleanText(params.optString("caption", ""), MAX_TITLE), (ms / 1000).takeIf { it > 0 }),
                 )
+            }
+        }
+        DOCUMENT_SHOW -> {
+            val path = params.optString("path", "").trim()
+            when {
+                path.trim('/').isEmpty() || path.length > MAX_PATH -> ParseResult.Invalid("path must be 1 to $MAX_PATH characters")
+                !OfficeFile.isPdf(path) && !OfficeReader.canRead(path) -> ParseResult.Invalid("export the file to PDF first")
+                else -> ParseResult.Ok(SkillAction.ShowDocument(path, cleanText(params.optString("title", ""), MAX_TITLE)))
             }
         }
         WEATHER_SET_PLACE -> ParseResult.Ok(

@@ -40,6 +40,7 @@ README は Windows 前提（`gradlew.bat`, `pwsh`）だが、ここでは **WSL�
 | `display.ask` | 画面のボタンで選ばせて | 2〜4個のボタン。最大60秒待って `{answered, choice}` を返す。Muse 本体の送信許可の代わりにはならない |
 | `display.show_image` | 猫の絵を描いて Echo に出して | Muse のパソコン上の画像を `GET /fs/raw/<path>`（`protocol/VmFiles.kt`）で受け取り全画面表示。タップか `duration_ms` で閉じる |
 | （命令ではない）`delta.presentation` | 猫の絵を描いて | Muse が元から持つ「画面に見せる」合図。`/chat/subscribe` で届く。`kind=image` は `image_path` を全画面表示、ほかの種類は `fallback_text` をカードで出す。頼んだ機器（`chat_context.device_id`）がこの Echo の時だけ。ログは `presentation kind=…` |
+| `document.show` | スライドを作って見せて | PDF・xlsx・docx・csv・txt・md を全画面で開く（20MB まで）。右に ▲▼・PDF・印刷のボタン |
 | `voice.configure` | 音量を半分に / もう少し大きく | 声と音楽で共通の音量（15段階）を 0〜100 で変える。`change` で増減、何も渡さなければ今の音量を返す。アラームの音量は別 |
 | `sound.play` | 「ご飯だよ」と声で流して | Muse のパソコン上の音声（4MB・60秒まで）を `audio/SoundPlayer.kt` で鳴らす。鳴る間は音楽を小さくし、通話中はマイクに無音を送る（自分の音を聞き取らないため）。`media.control` の stop で止まる |
 | （画面の操作）履歴 | チャット欄を押す | メッセージに加え、出した画像・鳴らした音声・YouTube の曲を30件まで並べ、押すともう一度開く。`protocol/SharedLog.kt` が `files/shared-items.json` に題名と場所だけ保存（中身は Muse 側から取り直すので、そちらで消えると開けない）。ペアリング解除で消す |
@@ -61,7 +62,13 @@ Muse が今していること（`MainActivity.doing` / `renderDoing`）: 検索�
 許可待ち: 待機画面のチャット欄と、通話画面の会話の上の帯で知らせる。許可そのものは Echo からできない（SDK に窓口がない。SDK には通話で声で許可できるとあるが、Gmail の送信では効かなかった。2026-12-21 ユーザーが確認）。
 
 検索中の表示（`EchoMuseService.followBrowser`, `MainActivity.renderBrowser`）: Muse が自分のパソコンのブラウザを使うと、`delta.presentation` の `kind=browser_task`（SDK の説明にはない。2026-12-21 に実機で確認）が同じ id のまま何度も届く。`version` は変わらないので、新しいかどうかは `updated_at_ms` で見る。「検索中・何手目・ページ名」だけを出し、「見る」を押した時だけ `latest_screenshot.url`（`sandbox://` を取れば `/fs/raw` で読める JPEG）を全画面にする（ユーザーの希望）。機器名が入っていないので、直前のユーザーの発言がこの Echo からの時だけ出す。6秒新しい知らせがなければ履歴から読み直す。
-作業中の通話（`EchoMuseUiState.workingHere`）: この Echo から頼んだ検索や `agent.status` の作業が続く間は、話し終わっても紫の枠と作業中の動きのままにし、無言による自動終了も数えない（通話全体の上限5分は変わらない）。`hatch.voice.turn_settled` の `async_handoffs_pending` は返事待ちの意味もあるので使わない。ログは `activity …` と `browser task …`。`kind=file` の PDF は先頭5ページを縦に並べて全画面で読める。
+作業中の通話（`EchoMuseUiState.workingHere`）: この Echo から頼んだ検索や `agent.status` の作業が続く間は、話し終わっても紫の枠と作業中の動きのままにし、無言による自動終了も数えない（通話全体の上限5分は変わらない）。`hatch.voice.turn_settled` の `async_handoffs_pending` は返事待ちの意味もあるので使わない。ログは `activity …` と `browser task …`。`kind=file` は下の「資料」。
+
+資料（`ui/DocumentView.kt`, `protocol/OfficeReader.kt`, `EchoMuseService.openDocument`）: Muse が作ったファイルを Echo で確認・印刷する。PDF は全ページ（見えているページだけ描く）。xlsx・docx・csv・txt・md は Echo が中身を読んで簡単な HTML にする（見た目は完全には同じにならない。グラフは出ない）。計算結果が保存されていない式は式のまま出し、「PDF」ボタンで Muse に頼める。pptx などは「PDF にして見る」のカードを出し、押すとユーザーの発言として Muse のチャットに頼む（本物のスライド6ページで約10秒）。`document.show` の3秒後に同じファイルが `delta.presentation` でも届くので、60秒以内の同じ場所は開き直さない。
+印刷: Android 標準の印刷画面を開く（`com.android.bips`＝標準の印刷サービス。同じ Wi-Fi のプリンターが対象）。印刷画面が開くところまで確認済み。実際のプリンターでは未確認（2026-12-21）。
+Google のアプリは入れない方針: この ROM には Google Play 開発者サービスがなくログインできない見込みで、メモリも足りない。Google ドライブは Muse 側でつなぎ、Muse に取ってきてもらう。
+
+待機中のしぐさ（`ui/IdleActView.kt`, `MainActivity.standbyClip`）: 2〜5分ごとに、伸び・寝る（90秒）・おやつ（18秒）・体操（15秒）のどれか。夜間モード中と0〜5時は寝る（30分ずつ）。Muse から届く動画に寝る・食べるはないので、寝るのは `waking` の最初の1コマ（目を閉じている）を横にして布団を描き、食べるのは `idle` に絵文字を重ね、体操は `waking` を揺らしている。試す: `adb shell am broadcast -n jp.nuits.echomuse/.service.AdminCommandReceiver -a jp.nuits.echomuse.ACTION_PREVIEW_UI --es mode sleep`（`eat`、`exercise`、戻すのは `reset`）。
 
 待機画面の左の列（`spreadColumn`）: 上の余白にロゴと日付（`26/12/21(月)`）、その下に時計・天気・音楽またはメモ。音楽もメモもない時は時計と天気を少し下げて上下の釣り合いを取る。
 

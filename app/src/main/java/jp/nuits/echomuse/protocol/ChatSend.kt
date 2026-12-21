@@ -14,6 +14,10 @@ object ChatSend {
     /** A recording, which Muse turns into text itself. Throws unless Muse accepted it. */
     suspend fun voice(session: LinkSession, deviceId: String, wav: ByteArray) = post(session, voiceBody(deviceId, wav))
 
+    /** Words the owner sent with a button. */
+    suspend fun text(session: LinkSession, deviceId: String, message: String) = post(session, JSONObject()
+        .put("message", message).put("output_modality", "text").put("device_id", deviceId).toString().toByteArray())
+
     /** The owner's choice among the answers Muse offered. */
     suspend fun option(session: LinkSession, deviceId: String, question: OptionQuestion, index: Int) {
         post(session, question.answer(deviceId, index, UUID.randomUUID().toString()).toString().toByteArray())

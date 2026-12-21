@@ -281,7 +281,10 @@ class MainActivity : Activity() {
     private lateinit var linkStatusView: TextView
     private lateinit var messageView: TextView
     private lateinit var imagePanel: FrameLayout
-    private lateinit var pagesView: ScrollView
+    private lateinit var documentPanel: FrameLayout
+    private lateinit var documentView: DocumentView
+    private lateinit var documentPage: TextView
+    private lateinit var documentPdf: View
     private var renderedImage: ShownImage? = null
     private lateinit var browserPanel: LinearLayout
     private lateinit var browserSpinner: ProgressBar
@@ -408,6 +411,32 @@ class MainActivity : Activity() {
                 delay(1000L)
             }
         }
+    }
+
+    /** The pages, and beside them what can be done with the document. */
+    private fun buildDocumentPanel() = FrameLayout(this).apply {
+        visibility = View.GONE
+        isClickable = true
+        setBackgroundColor(0xFF11172E.toInt())
+        documentPage = label("", 18).apply { setTextColor(0xFFB4C1DF.toInt()) }
+        documentView = DocumentView(context) { page ->
+            EchoMuseRuntime.state.value.image?.document?.let { if (it.html == null) documentPage.text = "${page + 1} / ${it.pages}" }
+        }
+        place(documentView, 0, 0, 852, 480)
+        place(roundButton(R.drawable.ic_close, "閉じる") {
+            EchoMuseRuntime.state.value.image?.let { EchoMuseRuntime.closeImage(it.id) }
+        }, 879, 14, 54, 54)
+        fun button(name: String, y: Int, height: Int, action: () -> Unit): View = label(name, 20, true).apply {
+            background = roundedBg(0xFF2B3A6B.toInt(), 22f)
+            setOnClickListener { action() }
+        }.also { place(it, 862, y, 88, height) }
+        button("▲", 100, 72) { documentView.turn(forward = false) }
+        place(documentPage, 856, 176, 100, 36)
+        button("▼", 216, 72) { documentView.turn(forward = true) }
+        button("印刷", 396, 66) {
+            documentView.print()
+        }
+        documentPdf = button("PDF", 312, 60) { EchoMuseRuntime.state.value.image?.document?.let { EchoMuseRuntime.requestPdf(it) } }
     }
 
     /** A row under the weather chart while music plays. */
@@ -800,8 +829,8 @@ class MainActivity : Activity() {
             setOnClickListener { EchoMuseRuntime.state.value.image?.let { EchoMuseRuntime.closeImage(it.id) } }
             imageView = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
             addView(imageView, MATCH_PARENT, MATCH_PARENT)
-            pagesView = ScrollView(context)
-            addView(pagesView, MATCH_PARENT, MATCH_PARENT)
+            documentPanel = buildDocumentPanel()
+            addView(documentPanel, MATCH_PARENT, MATCH_PARENT)
             imageCaption = label("", 22).apply {
                 background = roundedBg(0xB3000000.toInt(), 20f)
                 setPadding(22, 8, 22, 8)
@@ -1374,23 +1403,14 @@ class MainActivity : Activity() {
 
     private fun renderImage(image: ShownImage?) {
         renderedImage = image
-        val pages = image?.pages.orEmpty()
-        imageView.setImageBitmap(if (pages.isEmpty()) image?.bitmap else null)
+        val document = image?.document
+        imageView.setImageBitmap(image?.bitmap)
         imageCaption.text = image?.caption
         imageCaption.visibility = if (image?.caption.isNullOrEmpty()) View.GONE else View.VISIBLE
-        pagesView.visibility = if (pages.isEmpty()) View.GONE else View.VISIBLE
-        pagesView.removeAllViews()
-        if (image == null || pages.isEmpty()) return
-        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        pages.forEach { page ->
-            column.addView(ImageView(this).apply {
-                adjustViewBounds = true
-                setImageBitmap(page)
-                setOnClickListener { EchoMuseRuntime.closeImage(image.id) }
-            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = 10 })
-        }
-        pagesView.addView(column, MATCH_PARENT, WRAP_CONTENT)
-        pagesView.scrollTo(0, 0)
+        documentPanel.visibility = if (document == null) View.GONE else View.VISIBLE
+        documentPdf.visibility = if (document?.html == null) View.GONE else View.VISIBLE
+        if (document?.html != null) documentPage.text = ""
+        documentView.show(document)
     }
 
     /** What Muse is doing, for the panel above it: a heading, details, and whether it goes on. */

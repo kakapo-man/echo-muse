@@ -70,6 +70,8 @@ import jp.nuits.echomuse.audio.VoiceNote
 import jp.nuits.echomuse.protocol.BrowserTask
 import jp.nuits.echomuse.protocol.MessageLog
 import jp.nuits.echomuse.protocol.MuseActivity
+import jp.nuits.echomuse.protocol.OfficeFile
+import jp.nuits.echomuse.protocol.OfficeReader
 import jp.nuits.echomuse.protocol.OptionQuestion
 import jp.nuits.echomuse.protocol.SharedEntry
 import jp.nuits.echomuse.protocol.SharedItem
@@ -136,7 +138,13 @@ enum class ErrorSeverity {
 }
 
 /** A picture from Muse shown over the whole screen. */
-class ShownImage(val bitmap: Bitmap, val caption: String, val id: Long, /** Of a document, read by scrolling. */ val pages: List<Bitmap> = emptyList())
+class ShownImage(val bitmap: Bitmap?, val caption: String, val id: Long, /** Shown instead of a picture. */ val document: ShownDocument? = null)
+
+/** A PDF on this device, or a page made from another file. [ratio]: width to height of the first page. */
+class ShownDocument(val file: File, val title: String, val pages: Int, val ratio: Float, /** Shown instead of [file]. */ val html: String? = null,
+    /** On Muse's machine. */ val path: String = "") {
+    val isSlides: Boolean get() = ratio > 1.2f
+}
 
 /** How Muse answers in a call: aloud, the same without the sound, or as whole texts that need no waiting. */
 enum class CallVoice { ON, MUTED, SILENT }
@@ -349,6 +357,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 - Supports `display.home` to bring this Muse screen back after another app was opened.
 - Supports `display.show` for a card with text or a list, and `display.ask` for a question with tap buttons (waits up to 60 seconds). Prefer them when content is easier to read than to hear. A tap can come from anyone at the screen and does not replace Muse's own approval steps.
 - Supports `display.show_image` to show a picture from your machine full screen, e.g. one you just made for the user. Use it whenever the user asks to see a picture on this device.
+- Supports `document.show` to show a document, with a Print button on screen: PDF, .xlsx, .docx, .csv or text. This device cannot open PowerPoint or Google files: whenever you make or change slides for someone who asked at this device, also export them to PDF and call `document.show` with it without being asked. For files in Google Drive, download or export them first (Sheets to .xlsx, Docs and Slides to PDF). Save an .xlsx with its calculated values, not only the formulas. Keep the originals for changes the user asks for, then show the new version.
 - Supports `voice.configure` for the speaker volume, and `sound.play` to play a short sound or spoken announcement you saved as a file; `media.control` stop ends it early.
 - The standby screen shows an hourly weather chart. `weather.set_place` changes its city and `weather.open` opens the detailed Yahoo! Japan page."""
 
@@ -497,6 +506,9 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         override fun showImage(path: String, caption: String, seconds: Int?): String? =
             runBlocking { showVmImage(path, caption, seconds) }.also { if (it == null) remember(SharedItem.Kind.IMAGE, path, caption) }
 
+        override fun showDocument(path: String, title: String): String? =
+            runBlocking { showDocumentFile(path, title) }.also { if (it == null) remember(SharedItem.Kind.DOCUMENT, path, title) }
+
         override fun playSound(path: String, title: String): String? =
             runBlocking { playVmSound(path) }.also { if (it == null) remember(SharedItem.Kind.SOUND, path, title) }
 
@@ -588,44 +600,103 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
     private const val BROWSER_POLL_MS = 6_000L
 
     /** Null when the document is on screen, otherwise why it is not. */
-    private suspend fun showPdf(path: String, title: String): String? {
+    private suspend fun showDocumentFile(path: String, title: String): String? {
         val ctx = appContext ?: return "service not ready"
-        val file = File.createTempFile("document", ".pdf", ctx.cacheDir)
-        val pages = try {
-            file.writeBytes(readVmFile(path, MAX_PDF_BYTES))
-            renderPdf(file)
+        val dir = File(ctx.cacheDir, "documents").apply { mkdirs() }
+        val id = nextCardId.incrementAndGet()
+        // Stays until the next document: the print screen reads it.
+        val file = File(dir, "$id.pdf")
+        val shown = try {
+            val name = title.ifEmpty { path.substringAfterLast('/').substringBeforeLast('.') }
+            val bytes = readVmFile(path, MAX_PDF_BYTES)
+            if (OfficeFile.isPdf(path)) {
+                file.writeBytes(bytes)
+                measurePdf(file, name)
+            } else ShownDocument(file, name, 1, 1f, OfficeReader.html(path, bytes), path)
         } catch (e: java.io.IOException) {
+            file.delete()
             return e.message ?: "download failed"
         } catch (e: SecurityException) {
-            return "the PDF is locked"
-        } finally {
             file.delete()
+            return "the PDF is locked"
         }
-        if (pages.isEmpty()) return "the PDF is empty"
-        _state.update { it.copy(image = ShownImage(pages[0], "", nextCardId.incrementAndGet(), pages)) }
+        dir.listFiles()?.filter { it != file }?.forEach { it.delete() }
+        _state.update { it.copy(image = ShownImage(null, "", id, shown), card = if (it.card?.id == convertCardId) null else it.card) }
+        lastDocument = path.trimStart('/') to SystemClock.elapsedRealtime()
+        Log.i(TAG, "document of ${shown.pages} pages")
         wakeDisplayAndBringToFront()
         return null
     }
 
-    /** The first pages, as wide as the screen. */
-    private fun renderPdf(file: File): List<Bitmap> =
+    private fun measurePdf(file: File, title: String): ShownDocument =
         ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
             PdfRenderer(fd).use { pdf ->
-                (0 until minOf(pdf.pageCount, MAX_PDF_PAGES)).map { index ->
-                    pdf.openPage(index).use { page ->
-                        // Web pages printed on one sheet can be very long.
-                        val scale = minOf(960f / page.width, 4000f / page.height)
-                        val full = Bitmap.createBitmap((page.width * scale).toInt().coerceAtLeast(1), (page.height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-                        full.eraseColor(android.graphics.Color.WHITE)
-                        page.render(full, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        full.copy(Bitmap.Config.RGB_565, false).also { full.recycle() }
-                    }
-                }
+                if (pdf.pageCount == 0) throw java.io.IOException("the PDF is empty")
+                pdf.openPage(0).use { ShownDocument(file, title, pdf.pageCount, it.width.toFloat() / it.height) }
             }
         }
 
-    private const val MAX_PDF_BYTES = 12 * 1024 * 1024
-    private const val MAX_PDF_PAGES = 5
+    private const val MAX_PDF_BYTES = 20 * 1024 * 1024
+
+    @Volatile
+    private var convertCardId = 0L
+
+    /** Path of the PDF opened last, and when. */
+    @Volatile
+    private var lastDocument: Pair<String, Long>? = null
+
+    /** Tables and texts are read here. Slides are shown as a PDF, which Muse makes when the user wants it. */
+    private fun openDocument(path: String, title: String) {
+        if (OfficeFile.isPdf(path) || OfficeReader.canRead(path)) {
+            scope.launch {
+                val problem = showDocumentFile(path, title) ?: return@launch
+                // What this device cannot make out, Muse may still turn into a PDF.
+                if (OfficeFile.isPdf(path) || problem == "no file at this path") documentProblem(problem)
+                else { Log.w(TAG, "document not shown: $problem"); offerPdf(path, title) }
+            }
+        } else offerPdf(path, title)
+    }
+
+    private fun offerPdf(path: String, title: String) {
+        val name = title.ifEmpty { path.substringAfterLast('/') }
+        val kind = OfficeFile.kind(path)
+        if (kind == null) {
+            skillHost.showCard(DisplayCard(name, "この種類のファイルは Echo では開けません。スマホの Muse アプリで見てください。"))
+            return
+        }
+        scope.launch {
+            val id = skillHost.putCard(DisplayCard(name,
+                "${kind}ができています。Muse に PDF にしてもらうと、ここで見たり印刷したりできます。", choices = listOf("PDF にして見る")))
+            convertCardId = id
+            if (awaitChoice(id, OPTION_SECONDS) != null) askForPdf(path)
+        }
+    }
+
+    fun requestPdf(document: ShownDocument) {
+        appContext?.let { Toast.makeText(it, "Muse に PDF を頼みました。できると表示されます", Toast.LENGTH_LONG).show() }
+        scope.launch { askForPdf(document.path) }
+    }
+
+    private suspend fun askForPdf(path: String) {
+        try {
+            val link = activeControlLink.get()?.takeIf { it.session.isReadyAndOpen } ?: throw java.io.IOException("not connected")
+            val pairing = store?.loadPairing()?.takeIf { it.ownerKey() == link.ownerKey } ?: throw java.io.IOException("not paired")
+            ChatSend.text(link.session, pairing.nodeId, OfficeFile.request(path))
+            Log.i(TAG, "asked for a PDF")
+        } catch (e: Exception) {
+            if (e is CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+            Log.w(TAG, "asking for a PDF: ${e.message}")
+            skillHost.showCard(DisplayCard("頼めませんでした", "少し待って、履歴からもう一度開いてください。"))
+        }
+    }
+
+    private suspend fun documentProblem(problem: String) {
+        Log.w(TAG, "document not shown: $problem")
+        withContext(Dispatchers.Main) {
+            val reason = if (problem == "no file at this path") "Muse 側のファイルがなくなっています" else "開けませんでした。少し待って、もう一度押してください"
+            appContext?.let { Toast.makeText(it, reason, Toast.LENGTH_LONG).show() }
+        }
+    }
 
     private var sharedLog: SharedLog? = null
     private var messageLog: MessageLog? = null
@@ -794,13 +865,17 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         }
         // The call would hear the video.
         if (item.kind == SharedItem.Kind.VIDEO && _state.value.callPhase != CallPhase.IDLE) hangupCall("open_video")
-        if (item.kind == SharedItem.Kind.DOCUMENT) appContext?.let { Toast.makeText(it, "開いています…", Toast.LENGTH_LONG).show() }
+        if (item.kind == SharedItem.Kind.DOCUMENT) {
+            if (OfficeFile.isPdf(item.ref) || OfficeReader.canRead(item.ref)) appContext?.let { Toast.makeText(it, "開いています…", Toast.LENGTH_LONG).show() }
+            openDocument(item.ref, item.title)
+            return
+        }
         val started = SystemClock.elapsedRealtime()
         scope.launch {
             val problem = when (item.kind) {
                 SharedItem.Kind.IMAGE -> showVmImage(item.ref, item.title, null)
                 SharedItem.Kind.SOUND -> playVmSound(item.ref)
-                SharedItem.Kind.DOCUMENT -> showPdf(item.ref, item.title)
+                SharedItem.Kind.DOCUMENT -> null
                 SharedItem.Kind.VIDEO -> try {
                     appSkillExecutor()?.openVideo(item.ref)
                     null
@@ -820,11 +895,11 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         if (p.imagePath != null) {
             remember(SharedItem.Kind.IMAGE, p.imagePath, p.title, p.atMs)
             showVmImage(p.imagePath, p.title, null)?.let { Log.w(TAG, "picture not shown: $it") }
-        } else if (p.pdfPath != null) {
-            remember(SharedItem.Kind.DOCUMENT, p.pdfPath, p.title, p.atMs)
-            showPdf(p.pdfPath, p.title)?.let { Log.w(TAG, "document not shown: $it") }
-        } else if (p.kind == "file") {
-            skillHost.showCard(DisplayCard(p.title.ifEmpty { "ファイル" }, "この種類のファイルは Echo では開けません。スマホの Muse アプリで見てください。"))
+        } else if (p.filePath != null) {
+            remember(SharedItem.Kind.DOCUMENT, p.filePath, p.title, p.atMs)
+            // Muse also attaches to its answer what it has just shown with document.show.
+            val again = lastDocument?.let { (path, at) -> path == p.filePath.trimStart('/') && SystemClock.elapsedRealtime() - at < 60_000L } ?: false
+            if (!again) openDocument(p.filePath, p.title)
         } else if (p.text.isNotEmpty()) {
             skillHost.showCard(DisplayCard(p.title.ifEmpty { _state.value.museName }, sanitizeDisplayText(p.text)))
         }
@@ -1029,7 +1104,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             sharedLog?.add(ownerKey, updates.filterIsInstance<ChatInbox.Update.Presentation>().mapNotNull { p ->
                 if (p.fromHere != true) null
                 else p.imagePath?.let { SharedItem(SharedItem.Kind.IMAGE, it, p.title, p.atMs) }
-                    ?: p.pdfPath?.let { SharedItem(SharedItem.Kind.DOCUMENT, it, p.title, p.atMs) }
+                    ?: p.filePath?.let { SharedItem(SharedItem.Kind.DOCUMENT, it, p.title, p.atMs) }
             })
             refreshShared(ownerKey)
             scope.launch { completeThumbs(ownerKey) }

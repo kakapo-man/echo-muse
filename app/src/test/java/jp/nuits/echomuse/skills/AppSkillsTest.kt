@@ -82,6 +82,9 @@ class AppSkillsTest {
         assertEquals(ParseResult.Ok(SkillAction.ShowImage("/a b.png", "猫", 5)), parse("display.show_image", """{"path":"/a b.png","caption":"猫","duration_ms":5000}"""))
         assertEquals(ParseResult.Ok(SkillAction.ShowImage("a.png", "", null)), parse("display.show_image", """{"path":"a.png"}"""))
         invalid("display.show_image", """{"path":"/"}""")
+        assertEquals(ParseResult.Ok(SkillAction.ShowDocument("a/b.pdf", "報告")), parse("document.show", """{"path":"a/b.pdf","title":"報告"}"""))
+        assertEquals(ParseResult.Ok(SkillAction.ShowDocument("a/b.xlsx", "")), parse("document.show", """{"path":"a/b.xlsx"}"""))
+        invalid("document.show", """{"path":"a/b.pptx"}""")
         invalid("display.show_image", """{"path":"a.png","duration_ms":10}""")
     }
 

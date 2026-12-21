@@ -32,6 +32,9 @@ interface SkillHost {
     /** Null when the picture is on screen, otherwise why it is not. */
     fun showImage(path: String, caption: String, seconds: Int?): String?
 
+    /** Null when the PDF is on screen, otherwise why it is not. */
+    fun showDocument(path: String, title: String): String?
+
     /** Null when the sound is about to play, otherwise why it is not. */
     fun playSound(path: String, title: String): String?
     fun stopSound()
@@ -127,6 +130,7 @@ class AppSkillExecutor(
         }
         is SkillAction.ShowImage ->
             host.showImage(action.path, action.caption, action.seconds)?.let { fail("failed: $it") } ?: ok()
+        is SkillAction.ShowDocument -> host.showDocument(action.path, action.title)?.let { fail("failed: $it") } ?: ok()
         is SkillAction.SetWeatherPlace -> host.setWeatherPlace(action.name)?.let { ok(summary(it)) }
             ?: fail("failed: place not found")
         is SkillAction.PlayMusic -> if (action.app == MusicApp.APPLE) openAppleMusic(action.query) else {
