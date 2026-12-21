@@ -7,8 +7,10 @@ README は Windows 前提（`gradlew.bat`, `pwsh`）だが、ここでは **WSL�
 ## 今の状態（2026-12-21 時点）
 - Echo は LineageOS 化・アプリ導入・Muse ペアリングまで完了し、音声会話できる（元記事の手順1〜4は完了）。
 - ブランチ `kakapo-man/app-skills`（`kakapo-man/wsl-setup` から分岐）で、Muse から Echo の他アプリを操作する「スキル」を追加中。コミット済み・**未 push**。main は upstream と同じ。
-- 追加したスキルは実機に入れてあるが、**Muse に話しかけての動作確認はまだ**（ユーザーの結果待ち）。
+- 追加したスキルは実機に入れてあり、ユーザーが「すべてできている」と確認済み（2026-12-21）。
 - ユーザーにお願い中: NewPipe の設定 →「動作」→ 優先する「開く」アクションを「バックグラウンドプレイヤー」（推奨）か「動画プレイヤー」に変える。未設定だと動画を開くたびに再生方法を選ぶ画面で止まる。
+
+- 天気グラフ、カード表示、Widevine の L3 化を追加した（2026-12-21、実機で動作確認済み・コミット済み）。天気と両音楽アプリの再生はユーザーが確認済み。Gmail 送信の許可は Muse アプリ側にしか出ない。
 
 ## 次にやること（候補。ユーザーと優先度を決める）
 1. 追加したスキル8つの実機確認（話しかけ例は下の表）。動かなければ `adb logcat | grep -E "EchoMuse|EchoMuseSkills"` で原因を見る。
@@ -34,6 +36,29 @@ README は Windows 前提（`gradlew.bat`, `pwsh`）だが、ここでは **WSL�
 | `youtube.play` | YouTube で〇〇を流して | YouTube 検索ページ（デスクトップ UA）から最初の `videoRenderer` を取り、`watch?v=` を NewPipe に渡す |
 | `media.control` | 一時停止 / 次の曲 | `AudioManager.dispatchMediaKeyEvent` |
 | `display.home` | Muse の画面に戻って | 既存の `wakeDisplayAndBringToFront()` |
+| `display.show` | 買い物リストを画面に出して | 文章と一覧のカード（`DisplayCard`）。ユーザーが閉じるまで表示 |
+| `display.ask` | 画面のボタンで選ばせて | 2〜4個のボタン。最大60秒待って `{answered, choice}` を返す。Muse 本体の送信許可の代わりにはならない |
+| `music.play` | Apple Music で〇〇 / Amazon Music で〇〇 | サービス名を言われた時だけ使う（既定は軽い `youtube.play`）。Apple: iTunes Search API で曲を探しリンクで開く（再生は1タップ）。Amazon: `playFromSearch` で自動再生 |
+| `weather.set_place` | 天気を名古屋市にして | 省略時は IP アドレスから現在地を推定 |
+| `weather.open` | 天気を詳しく見せて | Yahoo!天気アプリ（`jp.co.yahoo.android.weather.type1`）があればそれ、なければ市のページ |
+
+再生中の曲（`ui/NowPlaying.kt`）: 待機画面の天気の下に、曲名・アーティスト・ジャケット・前/停止/次のボタンを出す。全アプリと Bluetooth（iPhone）の MediaSession を読むので「通知へのアクセス」が必要。一時停止から約2分で消える。Muse のメモは同じ場所に優先して出る。天気は常に表示（曲やメモがない時は縦に広がる）。
+
+Muse からのメッセージ（`protocol/ChatFeed.kt`, `ChatInbox.kt`）: `/chat/subscribe` を購読し、Muse が自発的に送ったものだけを Muse の下に出す（タップで全文）。スマホで打った質問への返事は、部屋の人に見えるので出さない。判定は返信先 ID、なければ直前90秒以内にユーザーの発言があるか。過去分は届かず、つないだ後の新着だけ。`agent.status` の `needs_approval` と `approvals.snapshot` で許可待ちも出す。本物での動作はユーザーが確認済み（ログ `EchoMuse` に `chat message` / `chat answer` と出る。本文は記録しない）。見本を出す: 上の ACTION_RUN_SKILL で name=`chat.event`、params にイベントの JSON。
+
+Bluetooth で曲名は出るのに音が出ない時: `dumpsys bluetooth_manager` の「A2DP Sink State」の Active peer が、つながっている iPhone と違うアドレスのままになっている（音が捨てられる）。`adb shell am force-stop com.android.bluetooth` で消え、自動で再起動する。その後 iPhone からつなぎ直す。`svc bluetooth disable` は Killed になり効かない。
+
+音楽アプリの制約（2026-12-21 に実機で確認）:
+- 両アプリとも MediaBrowserService は Echo Muse からの接続を拒否し、`MEDIA_PLAY_FROM_SEARCH` は画面が開くだけで曲は始まらない。
+- Amazon は MediaSession の `playFromSearch` で再生できる。指名した曲とは違う曲になる（契約プランの制限と推定）。「通知へのアクセス」が必要: `adb shell cmd notification allow_listener jp.nuits.echomuse/jp.nuits.echomuse.skills.MediaAccessService`（許可済み。アプリを消して入れ直したらやり直す）。
+- Apple は `playFromSearch` を adb（shell）からは受けるが、Echo Muse からは無視する。相手を偽る回避はしない方針。再生・一時停止のメディアキーは効く。
+- Echo の Apple Music は重いので無効化した（2026-12-21、ユーザー合意）。戻す: `adb shell pm enable com.apple.android.music`。Apple Music は iPhone から Bluetooth（Echo の A2DP sink）で流す。接続と、Muse からの再生・停止・次の曲はユーザーが確認済み。曲名の指定は Bluetooth の仕組み上できない（iPhone の Siri に頼む）。
+- 操作窓口（MediaSession）はアプリ起動中に作り直されるので、毎回取り直す。
+
+話しかけずに試す（adb 専用。結果は logcat の `EchoMuse`）:
+`adb shell "am broadcast -n jp.nuits.echomuse/.service.AdminCommandReceiver -a jp.nuits.echomuse.ACTION_RUN_SKILL --es name display.show --es params '{\"title\":\"a\",\"body\":\"b\"}'"`
+
+天気（`weather/`, `ui/WeatherView.kt`）: 予報は Open-Meteo、現在地は ipwho.is（Echo に GPS もネットワーク測位もないため）、市町村コードは国土地理院、詳細ページは Yahoo。30分ごとに更新し、場所は `files/weather-place.json` に保存。Muse のメモ（`display.card`）がある間は天気の代わりにメモを出す。
 
 調べて分かった制約:
 - 裏から他アプリを開くには `appops set jp.nuits.echomuse SYSTEM_ALERT_WINDOW allow` が必要（実機では許可済み。アプリを消して入れ直したらやり直す）。
@@ -49,7 +74,7 @@ README は Windows 前提（`gradlew.bat`, `pwsh`）だが、ここでは **WSL�
 - 「Lineage Recovery を OS と一緒に更新」はオフ（TWRP を残すため）。
 - ワイヤレス adb を常時有効（`persist.adb.tcp.port=5555`）。
 - 入れたアプリ: F-Droid（署名 43238d51…ccab を確認）、Aurora Store（匿名ログイン）、NewPipe、Amazon Music、Apple Music。
-- **Widevine（DRM）が壊れている**: `android.hardware.drm@1.1-service.widevine` が `WVDrmPlugin::getProvisionRequest` → MTK_MODULAR_DRM_Crypto で SIGSEGV。Amazon Music と Apple Music は起動直後に落ちる（メモリ不足ではない）。音楽は NewPipe で代替する方針で合意済み。
+- **Widevine（DRM）は L3 で動かしている**: 純正の L1 用 `/vendor/lib/liboemcrypto.so` は SIGSEGV で落ちる。`/system/etc/init/echo-muse-widevine-l3.rc`（控えは `scripts/device/`）が起動時に空ファイル `/system/etc/echo-muse-empty.so` を重ねて隠し、L3（ソフト処理）に切り替える。Amazon Music と Apple Music の再生を確認済み（どちらも重い）。戻すには rc を消して再起動。ROM を入れ直したら再設定が必要。
 - Bluetooth は修正パッチなしで正常（BLE 機能の宣言あり・クラッシュ0回）。v0.6 には修正が入っているらしい。
 - 純正時代の小さなパーティションの控え: `downloads/echo-backup-20261220/`（kb, dkb, MISC, boot-stock, p10, persist, metadata, boot0, boot1）。
 
