@@ -366,7 +366,7 @@ class MainActivity : Activity() {
         private val DATE_FMT = DateTimeFormatter.ofPattern("yy/MM/dd(E)", Locale.JAPANESE)
         private const val REQ_PERMISSIONS = 2001
         private const val STRETCH_MS = 4_900L // the waking clip once
-        private const val BROWSER_HEIGHT = 76
+        private const val BROWSER_HEIGHT = 60
         private const val CLIP_SETTLE_MS = 600L // a pause between two sentences is no reason to switch
     }
 
@@ -807,7 +807,12 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             dateTextView = label("", 26, true).apply { icon(R.drawable.ic_wave, 32, mint) }
             addView(dateTextView)
-            micState = label("", 17, true).apply { setPadding(12, 0, 0, 0) }
+            micState = label("マイクOFF", 17, true).apply {
+                setPadding(12, 0, 0, 0)
+                setTextColor(0xFFFF949A.toInt())
+                icon(R.drawable.ic_muted, 25, 0xFFFF949A.toInt())
+                visibility = View.GONE
+            }
             addView(micState)
         }
         panel.place(brand, 14, 8, 344, 54)
@@ -852,7 +857,7 @@ class MainActivity : Activity() {
         clock.pivotY = 105f
         clock.pivotX = 172f
         val portrait = FrameLayout(context)
-        panel.place(portrait, 604, 48, 328, 420)
+        panel.place(portrait, 604, 10, 328, 458)
         val halo = View(context).apply { background = roundedBg(0x17FFFFFF, 164f) }
         portrait.place(halo, 0, 0, 328, 328)
         val rim = View(context).apply { background = roundedBg(0x75FFFFFF, 157f) }
@@ -884,21 +889,21 @@ class MainActivity : Activity() {
             setTextColor(ink)
             setOnClickListener { standbyPrimaryCard.performClick() }
         }
-        portrait.place(talk, 34, 284, 260, 60)
-        messageView = label("", 17).apply {
+        portrait.place(talk, 34, 286, 260, 52)
+        messageView = label("", 21).apply {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            setPadding(16, 4, 16, 4)
-            maxLines = 2
+            setPadding(18, 6, 18, 6)
+            maxLines = 3
             ellipsize = android.text.TextUtils.TruncateAt.END
             setLineSpacing(3f, 1f)
             setOnClickListener { EchoMuseRuntime.openChatMessages() }
         }
-        portrait.place(messageView, 0, 354, 328, 62)
+        portrait.place(messageView, 0, 350, 328, 108)
         messageBadge = label("", 15, true).apply {
             background = roundedBg(0xFFE5484D.toInt(), 12f)
             visibility = View.GONE
         }
-        portrait.place(messageBadge, 304, 344, 28, 24)
+        portrait.place(messageBadge, 304, 340, 28, 24)
         activityView = label("", 17, true).apply {
             background = roundedBg(0xFFFFD38A.toInt(), 17f)
             setTextColor(ink)
@@ -1299,7 +1304,7 @@ class MainActivity : Activity() {
         if (task == null || !visible) return
         val (x, y, w) = if (stage == ScreenStage.CALL) Triple(364, 12, 572) else Triple(596, 8, 348)
         (browserPanel.layoutParams as FrameLayout.LayoutParams).let {
-            if (it.leftMargin != x) browserPanel.layoutParams = FrameLayout.LayoutParams(w, if (stage == ScreenStage.CALL) 60 else BROWSER_HEIGHT).apply { leftMargin = x; topMargin = y }
+            if (it.leftMargin != x) browserPanel.layoutParams = FrameLayout.LayoutParams(w, BROWSER_HEIGHT).apply { leftMargin = x; topMargin = y }
         }
         browserSpinner.visibility = if (task.finished) View.GONE else View.VISIBLE
         browserOpen.visibility = if (task.screenshot != null) View.VISIBLE else View.GONE
@@ -1329,11 +1334,7 @@ class MainActivity : Activity() {
         }
         if (micState.tag != muted) {
             micState.tag = muted
-            micState.text = if (muted) "マイクOFF" else ""
-            micState.contentDescription = if (muted) "マイクOFF" else "マイクON"
-            micState.setTextColor(0xFFFF949A.toInt())
-            micState.icon(if (muted) R.drawable.ic_muted else R.drawable.ic_mic, 25,
-                if (muted) 0xFFFF949A.toInt() else mint)
+            micState.visibility = if (muted) View.VISIBLE else View.GONE
         }
         if (standbyNightBtn.tag != st.nightDimEnabled) {
             standbyNightBtn.tag = st.nightDimEnabled
