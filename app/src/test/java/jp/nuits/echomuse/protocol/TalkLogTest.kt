@@ -49,4 +49,10 @@ class TalkLogTest {
         assertEquals(listOf("old"), TalkLog.before(talk, 10).map { it.id })
         assertEquals(listOf("text u1", "live 1", "text u2", "live 2"), TalkLog.current(talk, captions, 10).map { it.text })
     }
+
+    @Test
+    fun aWrittenAnswerStaysInTheCall() {
+        val talk = listOf(line("u", 10, user = true), line("spoken", 11), line("w", 12).copy(written = true))
+        assertEquals(listOf("u", "", "w"), TalkLog.current(talk, listOf(line("", 11)), 5).map { it.id })
+    }
 }

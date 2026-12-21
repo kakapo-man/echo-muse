@@ -70,6 +70,7 @@ import jp.nuits.echomuse.audio.VoiceNote
 import jp.nuits.echomuse.protocol.BrowserTask
 import jp.nuits.echomuse.protocol.MessageLog
 import jp.nuits.echomuse.protocol.MuseActivity
+import jp.nuits.echomuse.protocol.OptionQuestion
 import jp.nuits.echomuse.protocol.SharedEntry
 import jp.nuits.echomuse.protocol.SharedItem
 import jp.nuits.echomuse.protocol.SharedLog
@@ -423,6 +424,44 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 
     private val nextCardId = AtomicLong(0L)
 
+    private suspend fun awaitChoice(cardId: Long, seconds: Int): Int? {
+        val closed = withTimeoutOrNull(seconds * 1000L) { state.first { it.card?.id != cardId } }
+        if (closed == null) closeCard(cardId, null)
+        return closed?.cardAnswer?.takeIf { it.cardId == cardId }?.choice
+    }
+
+    /** Questions already on screen: each arrives more than once. The value is the card's id. */
+    private val askedOptions = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    @Volatile
+    private var optionAnsweredAtMs = 0L
+
+    /** Muse's own question with choices, which it asks without the `display.ask` skill. */
+    private fun askOption(question: OptionQuestion) {
+        if (askedOptions.putIfAbsent(question.widgetId, 0L) != null) return
+        Log.i(TAG, "question with ${question.options.size} choices")
+        scope.launch {
+            val cardId = skillHost.putCard(DisplayCard(
+                title = sanitizeDisplayText(question.question), choices = question.options.map(::sanitizeDisplayText)))
+            askedOptions[question.widgetId] = cardId
+            val choice = awaitChoice(cardId, OPTION_SECONDS) ?: return@launch
+            try {
+                val link = activeControlLink.get()?.takeIf { it.session.isReadyAndOpen } ?: throw java.io.IOException("not connected")
+                val pairing = store?.loadPairing()?.takeIf { it.ownerKey() == link.ownerKey } ?: throw java.io.IOException("not paired")
+                optionAnsweredAtMs = System.currentTimeMillis()
+                keepCallOpen()
+                ChatSend.option(link.session, pairing.nodeId, question, choice)
+                Log.i(TAG, "choice sent")
+            } catch (e: Exception) {
+                if (e is CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                Log.w(TAG, "choice: ${e.message}")
+                skillHost.showCard(DisplayCard("送れたか確かめられませんでした", "スマホの Muse アプリで確認してください。"))
+            }
+        }
+    }
+
+    private const val OPTION_SECONDS = 10 * 60
+
     private val skillHost = object : SkillHost {
         override fun showHome() = wakeDisplayAndBringToFront()
 
@@ -430,7 +469,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             putCard(card)
         }
 
-        private fun putCard(card: DisplayCard): Long {
+        fun putCard(card: DisplayCard): Long {
             val id = nextCardId.incrementAndGet()
             _state.update { it.copy(card = card.copy(id = id)) }
             wakeDisplayAndBringToFront()
@@ -439,9 +478,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 
         override fun askCard(card: DisplayCard, seconds: Int): Int? {
             val id = putCard(card)
-            val closed = runBlocking { withTimeoutOrNull(seconds * 1000L) { state.first { it.card?.id != id } } }
-            if (closed == null) closeCard(id, null)
-            return closed?.cardAnswer?.takeIf { it.cardId == id }?.choice
+            return runBlocking { awaitChoice(id, seconds) }
         }
 
         override fun setWeatherPlace(name: String?): WeatherReport? {
@@ -905,7 +942,14 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 
     private fun handleChatEvent(event: JSONObject, ownerKey: String?) {
         if (ownerKey != null) addTalk(listOf(event), ownerKey)
-        val update = synchronized(chatInbox) { chatInbox.feed(event, System.currentTimeMillis()) } ?: return
+        val (update, question) = synchronized(chatInbox) {
+            chatInbox.feed(event, System.currentTimeMillis()) to
+                // A question that belongs to the phone stays there.
+                if (chatInbox.lastUserHere) OptionQuestion.parse(event, chatInbox.lastText) else null
+        }
+        question?.let(::askOption)
+        OptionQuestion.answered(event)?.let { askedOptions[it] }?.let { closeCard(it, null) }
+        if (update == null) return
         when (update) {
             is ChatInbox.Update.Approval -> _state.update {
                 if (ownerKey != null && it.pairedOwnerKey != ownerKey) it else it.copy(approvalPending = update.pending)
@@ -920,7 +964,14 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             }.let { Log.i(TAG, "activity ${update.activity?.code ?: "none"} fromHere=${update.fromHere} call=${it.callPhase}") }
             is ChatInbox.Update.Message -> {
                 // What Muse says in a call is already on the call screen; a reminder is not.
-                val shown = update.scheduled || _state.value.callPhase == CallPhase.IDLE
+                // The answer to a tapped choice is written, not spoken, also in a call.
+                val afterChoice = !update.scheduled && _state.value.callPhase != CallPhase.IDLE &&
+                    System.currentTimeMillis() - optionAnsweredAtMs < 120_000L
+                val shown = update.scheduled || afterChoice || _state.value.callPhase == CallPhase.IDLE
+                if (afterChoice) _state.update { s ->
+                    val line = MessageLog.line(update.message).let { it.copy(text = sanitizeDisplayText(it.text), written = true) }
+                    if (ownerKey != null && s.pairedOwnerKey != ownerKey) s else s.copy(talk = TalkLog.merge(s.talk, listOf(line)))
+                }
                 Log.i(TAG, "chat message from Muse, scheduled=${update.scheduled} shown=$shown")
                 if (shown) addChatMessages(listOf(update.message), ownerKey)
                 // The answer to a voice note names no device, so it comes this way.
@@ -2194,7 +2245,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 
     private fun sanitizeDisplayText(raw: String): String =
         buildString(raw.length) {
-            for (ch in raw) {
+            for (ch in OptionQuestion.withoutMarkers(raw)) {
                 if (ch == '\n' || ch == '\t' || ch.code >= 0x20) append(ch)
             }
         }

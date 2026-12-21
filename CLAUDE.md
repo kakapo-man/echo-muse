@@ -55,6 +55,9 @@ Muse からのメッセージ（`protocol/ChatFeed.kt`, `ChatInbox.kt`）: `/cha
 
 通話の答え方（`CallVoice`, `EchoMuseRuntime.setCallVoice`）は3つ。通話画面の左上のボタンを押すたびに切り替わり、設定でも選べ、次の通話でも続く。「声あり」。「声なし」＝音量だけ0にして流し続けるので、字幕の進み方は同じ。「サイレント」＝音声は捨て（再生を待たずに次を話せる）、返事は `protocol/CallCaptions.kt` が書き終わりまで隠して全文を一度に出し、読む時間のぶん無言で切れるまでを延ばす。声あり以外では通話の合図音も鳴らさない。`sound.play` と音楽は消さない。作った音声で通話を試す: `chat.voice_file` と同じ WAV を置き name=`call.voice_file`（試験中は部屋のマイクの音を送らない）。
 
+選択肢（`protocol/OptionQuestion.kt`, `EchoMuseService.askOption`）: Muse がチャットで出す選択肢ボタン（メッセージの `widgets` の `kind=option`）を、`display.ask` と同じカードで出す。押すと `/chat/stream`（`message_origin.kind=options_widget`）で答え、`/widgets/state` で回答済みにする。この Echo から頼んだ時だけ。10分で閉じ、スマホで答えても閉じる。`display.ask` は Muse が自分でその命令を選んだ時だけの別の仕組み。
+許可待ち: 待機画面のチャット欄と、通話画面の会話の上の帯で知らせる。許可そのものは Echo からできない（SDK に窓口がない。SDK には通話で声で許可できるとあるが、Gmail の送信では効かなかった。2026-12-21 ユーザーが確認）。
+
 検索中の表示（`EchoMuseService.followBrowser`, `MainActivity.renderBrowser`）: Muse が自分のパソコンのブラウザを使うと、`delta.presentation` の `kind=browser_task`（SDK の説明にはない。2026-12-21 に実機で確認）が同じ id のまま何度も届く。`version` は変わらないので、新しいかどうかは `updated_at_ms` で見る。「検索中・何手目・ページ名」だけを出し、「見る」を押した時だけ `latest_screenshot.url`（`sandbox://` を取れば `/fs/raw` で読める JPEG）を全画面にする（ユーザーの希望）。機器名が入っていないので、直前のユーザーの発言がこの Echo からの時だけ出す。6秒新しい知らせがなければ履歴から読み直す。
 作業中の通話（`EchoMuseUiState.workingHere`）: この Echo から頼んだ検索や `agent.status` の作業が続く間は、話し終わっても紫の枠と作業中の動きのままにし、無言による自動終了も数えない（通話全体の上限5分は変わらない）。`hatch.voice.turn_settled` の `async_handoffs_pending` は返事待ちの意味もあるので使わない。ログは `activity …` と `browser task …`。`kind=file` の PDF は先頭5ページを縦に並べて全画面で読める。
 

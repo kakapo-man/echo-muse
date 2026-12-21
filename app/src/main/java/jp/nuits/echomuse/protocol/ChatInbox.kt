@@ -59,7 +59,14 @@ class ChatInbox(private val deviceId: () -> String? = { null }) {
     private val finished = LinkedHashSet<String>()
     private val answered = LinkedHashSet<String>()
     private var lastUserAtMs = Long.MIN_VALUE / 2
-    private var lastUserHere = false
+
+    /** The text of the latest finished message; its event may not repeat what was streamed. */
+    var lastText = ""
+        private set
+
+    /** Whether the owner last spoke to this device. */
+    var lastUserHere = false
+        private set
 
     /** Whether a browser task began here, and the time of its latest state seen. Its version stays the same. */
     private val browserTasks = LinkedHashMap<String, Pair<Boolean, Long>>()
@@ -113,6 +120,7 @@ class ChatInbox(private val deviceId: () -> String? = { null }) {
                 if (payload.opt("display_text_ready") == false) return null
                 val id = assistantId(event, payload) ?: return null
                 val text = (payload.text("display_text") ?: payload.text("content") ?: drafts[id]?.toString()).orEmpty().trim()
+                lastText = text
                 if (text.isEmpty() || id in finished) return null
                 finished.addBounded(id)
                 drafts.remove(id)

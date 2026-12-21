@@ -323,6 +323,7 @@ class MainActivity : Activity() {
     private lateinit var callAvatarImage: ImageView
     private lateinit var stageVisualizer: StageVisualizerView
     private lateinit var captionScrollView: ScrollView
+    private lateinit var callApproval: TextView
     private lateinit var pastTalk: LinearLayout
     private lateinit var currentTalk: LinearLayout
     private lateinit var jumpLatestBtn: TextView
@@ -565,6 +566,7 @@ class MainActivity : Activity() {
                     background = roundedBg(mint, 28f)
                     setPadding(12, 0, 12, 0)
                     maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
                     setOnClickListener { EchoMuseRuntime.closeCard(card.id, index) }
                 }, LinearLayout.LayoutParams(0, 60, 1f).apply { if (column > 0) marginStart = 12 })
             }
@@ -1033,6 +1035,12 @@ class MainActivity : Activity() {
             addView(lines, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         place(captionScrollView, 372, 78, 560, 382)
+        callApproval = label("許可待ち　スマホの Muse アプリで確認してください", 19, true).apply {
+            background = roundedBg(0xFFFFD38A.toInt(), 20f)
+            setTextColor(ink)
+            visibility = View.GONE
+        }
+        place(callApproval, 372, 68, 560, 48)
         jumpLatestBtn = TextView(context).apply {
             text = "↓ 最新へ"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -1513,6 +1521,16 @@ class MainActivity : Activity() {
             renderedPast = past
             renderedCurrent = current
             if (!userScrolledUp) captionScrollView.post { scrollToLatest() }
+        }
+        callApproval.visibility = if (st.approvalPending) View.VISIBLE else View.GONE
+        val talkTop = if (st.approvalPending) 124 else 78
+        (captionScrollView.layoutParams as FrameLayout.LayoutParams).let {
+            if (it.topMargin != talkTop) {
+                it.topMargin = talkTop
+                it.height = 460 - talkTop
+                captionScrollView.layoutParams = it
+                if (!userScrolledUp) captionScrollView.post { scrollToLatest() }
+            }
         }
         bargeInBtn.visibility = if (st.callPhase == CallPhase.SPEAKING) View.VISIBLE else View.GONE
     }

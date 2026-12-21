@@ -2,8 +2,11 @@ package jp.nuits.echomuse.protocol
 
 import org.json.JSONObject
 
-/** One thing said in a voice conversation. [id] is empty for words of the running call that have no stored row yet. */
-data class TalkLine(val id: String, val fromUser: Boolean, val text: String, val atMs: Long)
+/**
+ * One thing said in a voice conversation. [id] is empty for words of the running call that have no stored row yet.
+ * [written]: Muse's answer in the chat during a call, which it does not speak.
+ */
+data class TalkLine(val id: String, val fromUser: Boolean, val text: String, val atMs: Long, val written: Boolean = false)
 
 /** The conversation as it is laid out: runs of text, with things to open in between. */
 sealed interface TalkRow {
@@ -57,5 +60,5 @@ object TalkLog {
 
     /** The running call: the user's words from the chat, Muse's from its live captions, which come first. */
     fun current(talk: List<TalkLine>, captions: List<TalkLine>, callStartMs: Long): List<TalkLine> =
-        (talk.filter { it.fromUser && it.atMs >= callStartMs } + captions).sortedBy { it.atMs }
+        (talk.filter { (it.fromUser || it.written) && it.atMs >= callStartMs } + captions).sortedBy { it.atMs }
 }

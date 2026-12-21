@@ -12,8 +12,17 @@ object ChatSend {
     private const val PART_BYTES = 16 * 1024
 
     /** A recording, which Muse turns into text itself. Throws unless Muse accepted it. */
-    suspend fun voice(session: LinkSession, deviceId: String, wav: ByteArray) {
-        val body = voiceBody(deviceId, wav)
+    suspend fun voice(session: LinkSession, deviceId: String, wav: ByteArray) = post(session, voiceBody(deviceId, wav))
+
+    /** The owner's choice among the answers Muse offered. */
+    suspend fun option(session: LinkSession, deviceId: String, question: OptionQuestion, index: Int) {
+        post(session, question.answer(deviceId, index, UUID.randomUUID().toString()).toString().toByteArray())
+        // Muse has the answer already; this only marks the question.
+        session.request("POST", "/widgets/state", question.selection(index, UUID.randomUUID().toString()).toString().toByteArray(),
+            listOf(NoiseHeader("Content-Type", "application/json")))
+    }
+
+    private suspend fun post(session: LinkSession, body: ByteArray) {
         val stream = session.openStreamRequest(
             "POST", "/chat/stream",
             headers = listOf(
