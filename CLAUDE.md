@@ -14,7 +14,7 @@ README は Windows 前提（`gradlew.bat`, `pwsh`）だが、ここでは **WSL�
 
 ## 次にやること（候補。ユーザーと優先度を決める）
 1. （済）追加したスキルの実機確認。動かなくなったら `adb logcat | grep -E "EchoMuse|EchoMuseSkills"` で原因を見る。
-2. 提案済みで未着手（おすすめ順）: 音量調整 / 次のアラームの確認・停止・スヌーズ（`AlarmManager.getNextAlarmClock`、`ACTION_DISMISS_ALARM`、`ACTION_SNOOZE_ALARM`）/ スリープタイマー（時間差で media.control stop）/ 自前ストップウォッチ（時計アプリは外から開始できない）/ 画面の明るさ（WRITE_SETTINGS の許可が要る）/ ネットラジオ。
+2. 提案済みで未着手（おすすめ順）: （音量調整は済）次のアラームの確認・停止・スヌーズ（`AlarmManager.getNextAlarmClock`、`ACTION_DISMISS_ALARM`、`ACTION_SNOOZE_ALARM`）/ スリープタイマー（時間差で media.control stop）/ 自前ストップウォッチ（時計アプリは外から開始できない）/ 画面の明るさ（WRITE_SETTINGS の許可が要る）/ ネットラジオ。
 3. Echo の使い道（枕元・キッチン・BGM など）をユーザーに聞いて優先度を合わせる。
 4. 認識メモリが約1GB しかない件の調査（amonet 2.x なら 2GB のはず）。
 5. README の国コード手順がこの ROM では効かない件を upstream に提案するか検討。
@@ -40,6 +40,8 @@ README は Windows 前提（`gradlew.bat`, `pwsh`）だが、ここでは **WSL�
 | `display.ask` | 画面のボタンで選ばせて | 2〜4個のボタン。最大60秒待って `{answered, choice}` を返す。Muse 本体の送信許可の代わりにはならない |
 | `display.show_image` | 猫の絵を描いて Echo に出して | Muse のパソコン上の画像を `GET /fs/raw/<path>`（`protocol/VmFiles.kt`）で受け取り全画面表示。タップか `duration_ms` で閉じる |
 | （命令ではない）`delta.presentation` | 猫の絵を描いて | Muse が元から持つ「画面に見せる」合図。`/chat/subscribe` で届く。`kind=image` は `image_path` を全画面表示、ほかの種類は `fallback_text` をカードで出す。頼んだ機器（`chat_context.device_id`）がこの Echo の時だけ。ログは `presentation kind=…` |
+| `voice.configure` | 音量を半分に / もう少し大きく | 声と音楽で共通の音量（15段階）を 0〜100 で変える。`change` で増減、何も渡さなければ今の音量を返す。アラームの音量は別 |
+| `sound.play` | 「ご飯だよ」と声で流して | Muse のパソコン上の音声（4MB・60秒まで）を `audio/SoundPlayer.kt` で鳴らす。鳴る間は音楽を小さくし、通話中はマイクに無音を送る（自分の音を聞き取らないため）。`media.control` の stop で止まる |
 | `music.play` | Apple Music で〇〇 / Amazon Music で〇〇 | サービス名を言われた時だけ使う（既定は軽い `youtube.play`）。Apple: iTunes Search API で曲を探しリンクで開く（再生は1タップ）。Amazon: `playFromSearch` で自動再生 |
 | `weather.set_place` | 天気を名古屋市にして | 省略時は IP アドレスから現在地を推定 |
 | `weather.open` | 天気を詳しく見せて | Yahoo!天気アプリ（`jp.co.yahoo.android.weather.type1`）があればそれ、なければ市のページ |

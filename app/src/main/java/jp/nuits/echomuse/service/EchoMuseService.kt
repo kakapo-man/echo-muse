@@ -60,6 +60,7 @@ import jp.nuits.echomuse.audio.AndroidMic24kCapture
 import jp.nuits.echomuse.audio.AndroidPcm24kTrack
 import jp.nuits.echomuse.audio.EarconPlayer
 import jp.nuits.echomuse.ble.AndroidBlePairingServer
+import jp.nuits.echomuse.audio.SoundPlayer
 import jp.nuits.echomuse.protocol.MuseActivity
 import jp.nuits.echomuse.protocol.VmFiles
 import jp.nuits.echomuse.protocol.ChatFeed
@@ -308,6 +309,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 - Supports `display.home` to bring this Muse screen back after another app was opened.
 - Supports `display.show` for a card with text or a list, and `display.ask` for a question with tap buttons (waits up to 60 seconds). Prefer them when content is easier to read than to hear. A tap can come from anyone at the screen and does not replace Muse's own approval steps.
 - Supports `display.show_image` to show a picture from your machine full screen, e.g. one you just made for the user. Use it whenever the user asks to see a picture on this device.
+- Supports `voice.configure` for the speaker volume, and `sound.play` to play a short sound or spoken announcement you saved as a file; `media.control` stop ends it early.
 - The standby screen shows an hourly weather chart. `weather.set_place` changes its city and `weather.open` opens the detailed Yahoo! Japan page."""
 
     fun initialize(context: Context) {
@@ -390,6 +392,12 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 
         override fun showImage(path: String, caption: String, seconds: Int?): String? =
             runBlocking { showVmImage(path, caption, seconds) }
+
+        override fun playSound(path: String): String? = runBlocking { playVmSound(path) }
+
+        override fun stopSound() {
+            soundPlayer?.stop()
+        }
     }
 
     private const val MAX_IMAGE_BYTES = 8 * 1024 * 1024
@@ -415,16 +423,41 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         }
     }
 
+    /** The message of the [java.io.IOException] thrown is meant for Muse. */
+    private suspend fun readVmFile(path: String, maxBytes: Int): ByteArray {
+        val session = activeControlLink.get()?.session?.takeIf { it.isReadyAndOpen } ?: throw java.io.IOException("not connected")
+        return try {
+            withTimeoutOrNull(50_000L) { VmFiles.read(session, path, maxBytes) } ?: throw java.io.IOException("download timed out")
+        } catch (e: VmFiles.HttpException) {
+            throw java.io.IOException(if (e.status == 404) "no file at this path" else "download refused with HTTP ${e.status}")
+        }
+    }
+
+    private const val MAX_SOUND_BYTES = 4 * 1024 * 1024
+    private val soundPlayer by lazy { appContext?.let { SoundPlayer(it) } }
+
+    private suspend fun playVmSound(path: String): String? {
+        val player = soundPlayer ?: return "service not ready"
+        val bytes = try {
+            readVmFile(path, MAX_SOUND_BYTES)
+        } catch (e: java.io.IOException) {
+            return e.message ?: "download failed"
+        }
+        val sound = player.prepare(bytes) ?: return "the file is not a playable MP3, WAV, OGG or M4A"
+        scope.launch {
+            // Not over Muse's own words.
+            withTimeoutOrNull(15_000L) { state.first { it.callPhase != CallPhase.SPEAKING } }
+            Log.i(TAG, "sound of ${sound.duration} ms")
+            player.start(sound)
+        }
+        return null
+    }
+
     /** Null when the picture is on screen, otherwise why it is not. */
     private suspend fun showVmImage(path: String, caption: String, seconds: Int?): String? {
-        val session = activeControlLink.get()?.session?.takeIf { it.isReadyAndOpen } ?: return "not connected"
         val bytes = try {
-            withTimeoutOrNull(50_000L) { VmFiles.read(session, path, MAX_IMAGE_BYTES) } ?: return "download timed out"
-        } catch (e: VmFiles.HttpException) {
-            return if (e.status == 404) "no file at this path" else "download refused with HTTP ${e.status}"
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
+            readVmFile(path, MAX_IMAGE_BYTES)
+        } catch (e: java.io.IOException) {
             return e.message ?: "download failed"
         }
         val bitmap = decodeForScreen(bytes) ?: return "the file is not a JPEG, PNG or WebP picture"
@@ -1039,6 +1072,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             muteUntilElapsedMs = SystemClock.elapsedRealtime() + WAKE_CHIME_MUTE_MS,
         )
         detectorResetRequested.set(true)
+        soundPlayer?.stop()
         wakeDisplayAndBringToFront()
         EarconPlayer.playWakeChime()
 
@@ -1551,6 +1585,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
     }
 
     fun hangupCall(reason: String = "user_hangup") {
+        soundPlayer?.stop()
         var jobToCancel: Job? = null
         var voiceToStop: RealtimeVoiceCall? = null
         var videoToStop: RealtimeVideoCall? = null
@@ -2439,7 +2474,9 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 
                         val callActive = isCallActive
                         if (callActive) {
-                            val pcmBytes = AndroidMic24kCapture.shortsToLittleEndianBytes(frameShorts, readTotal)
+                            // Muse must not hear the sound it plays as the user's voice.
+                            val pcmBytes = if (soundPlayer?.isPlaying == true) ByteArray(readTotal * 2)
+                                else AndroidMic24kCapture.shortsToLittleEndianBytes(frameShorts, readTotal)
                             preRollBuffer.pushFrame(pcmBytes, nowElapsed)
                         }
 

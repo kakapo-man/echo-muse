@@ -86,6 +86,34 @@ class AppSkillsTest {
     }
 
     @Test
+    fun volumeIsSetChangedOrReported() {
+        assertEquals(ParseResult.Ok(SkillAction.Volume(null, null)), parse("voice.configure", "{}"))
+        assertEquals(ParseResult.Ok(SkillAction.Volume(50, null)), parse("voice.configure", """{"volume":50}"""))
+        assertEquals(ParseResult.Ok(SkillAction.Volume(null, -20)), parse("voice.configure", """{"change":-20,"volume":null}"""))
+        invalid("voice.configure", """{"volume":101}""")
+        invalid("voice.configure", """{"volume":"loud"}""")
+        invalid("voice.configure", """{"volume":50,"change":10}""")
+    }
+
+    @Test
+    fun volumeFitsTheStepsOfTheDevice() {
+        fun index(current: Int, percent: Int?, change: Int?) = VolumeScale.index(current, 15, SkillAction.Volume(percent, change))
+        assertEquals(4, index(4, null, null))
+        assertEquals(listOf(0, 1, 8, 15), listOf(0, 1, 50, 100).map { index(4, it, null) })
+        assertEquals(7, index(4, null, 20))
+        assertEquals(5, index(4, null, 1))
+        assertEquals(3, index(4, null, -1))
+        assertEquals(15, index(15, null, 10))
+        assertEquals(0, index(1, null, -50))
+    }
+
+    @Test
+    fun soundNeedsPath() {
+        assertEquals(ParseResult.Ok(SkillAction.PlaySound("workspace/a.mp3")), parse("sound.play", """{"path":"workspace/a.mp3"}"""))
+        invalid("sound.play", "{}")
+    }
+
+    @Test
     fun musicNeedsServiceAndQuery() {
         assertEquals(ParseResult.Ok(SkillAction.PlayMusic(MusicApp.AMAZON, "Lemon")), parse("music.play", """{"query":"Lemon","service":"amazon"}"""))
         assertEquals(ParseResult.Ok(SkillAction.PlayMusic(MusicApp.APPLE, "Lemon")), parse("music.play", """{"query":"Lemon","service":"Apple"}"""))

@@ -28,6 +28,10 @@ sealed interface SkillAction {
 
     /** [path] is a file on Muse's own machine; [seconds] is null until the user closes it. */
     data class ShowImage(val path: String, val caption: String, val seconds: Int?) : SkillAction
+    data class PlaySound(val path: String) : SkillAction
+
+    /** At most one is given, in percent; with neither the volume is only reported. */
+    data class Volume(val percent: Int?, val change: Int?) : SkillAction
     data class PlayMusic(val app: MusicApp, val query: String) : SkillAction
 }
 
@@ -51,6 +55,22 @@ enum class MediaCommand(val wire: String) {
     }
 }
 
+/** Percent to and from Android's few volume steps. */
+object VolumeScale {
+    fun percent(index: Int, max: Int): Int = Math.round(index * 100f / max)
+
+    fun index(current: Int, max: Int, action: SkillAction.Volume): Int {
+        val change = action.change
+        if (change == null) return action.percent?.let { toIndex(it, max) } ?: current
+        val target = toIndex((percent(current, max) + change).coerceIn(0, 100), max)
+        // A small change must still be heard.
+        return if (target == current && change != 0) (current + Integer.signum(change)).coerceIn(0, max) else target
+    }
+
+    private fun toIndex(percent: Int, max: Int): Int =
+        if (percent == 0) 0 else Math.round(percent * max / 100f).coerceAtLeast(1)
+}
+
 /** Either a valid action or an `invalid_params` message for Muse. */
 sealed interface ParseResult {
     data class Ok(val action: SkillAction) : ParseResult
@@ -72,6 +92,8 @@ object AppSkills {
     const val WEATHER_SET_PLACE = "weather.set_place"
     const val WEATHER_OPEN = "weather.open"
     const val MUSIC_PLAY = "music.play"
+    const val SOUND_PLAY = "sound.play"
+    const val VOICE_CONFIGURE = "voice.configure"
 
     /** How long a question stays on screen, and the longer limit Muse is told to wait for the result. */
     const val ASK_SECONDS = 60
@@ -90,6 +112,7 @@ object AppSkills {
     val names: Set<String> = setOf(
         ALARM_SET, ALARM_SHOW, TIMER_START, TIMER_SHOW, STOPWATCH_SHOW, YOUTUBE_PLAY, MEDIA_CONTROL, DISPLAY_HOME,
         DISPLAY_SHOW, DISPLAY_ASK, DISPLAY_SHOW_IMAGE, WEATHER_SET_PLACE, WEATHER_OPEN, MUSIC_PLAY,
+        SOUND_PLAY, VOICE_CONFIGURE,
     )
 
     /** `commands_v2` entries for link.register. Descriptions stay under 300 bytes. */
@@ -157,6 +180,18 @@ object AppSkills {
                 "query" to prop("string", "Search words, e.g. song and artist"),
             ),
             timeoutMs = 60_000,
+        ),
+        SOUND_PLAY to spec(
+            "Play a sound file saved on your machine on the speaker, e.g. a chime or spoken announcement you made. MP3, WAV, OGG or M4A, under 4 MB, cut at 60 s. Not for songs: use youtube.play. Success means it is about to play.",
+            required = mapOf("path" to prop("string", "Path of the file on your machine, e.g. workspace/chime.mp3")),
+            timeoutMs = 60_000,
+        ),
+        VOICE_CONFIGURE to spec(
+            "Set the speaker volume of your voice and music. Give volume, or change for louder/quieter (e.g. 20 or -20). With neither, reports the current volume. Alarm volume is separate. At 0 you cannot be heard.",
+            optional = mapOf(
+                "volume" to prop("integer", "0 to 100; kept across restarts"),
+                "change" to prop("integer", "-100 to 100, added to the current volume"),
+            ),
         ),
         WEATHER_OPEN to spec("Open the detailed Yahoo! Japan weather page for the place of the weather chart."),
     )
@@ -240,6 +275,21 @@ object AppSkills {
                 query.isEmpty() -> ParseResult.Invalid("query must not be empty")
                 app == null -> ParseResult.Invalid("service must be apple or amazon")
                 else -> ParseResult.Ok(SkillAction.PlayMusic(app, query))
+            }
+        }
+        SOUND_PLAY -> {
+            val path = params.optString("path", "").trim()
+            if (path.trim('/').isEmpty() || path.length > MAX_PATH) ParseResult.Invalid("path must be 1 to $MAX_PATH characters")
+            else ParseResult.Ok(SkillAction.PlaySound(path))
+        }
+        VOICE_CONFIGURE -> {
+            val volume = intParam(params, "volume")
+            val change = intParam(params, "change")
+            when {
+                !params.isNull("volume") && volume !in 0..100 -> ParseResult.Invalid("volume must be an integer 0-100")
+                !params.isNull("change") && change !in -100..100 -> ParseResult.Invalid("change must be an integer -100 to 100")
+                volume != null && change != null -> ParseResult.Invalid("give volume or change, not both")
+                else -> ParseResult.Ok(SkillAction.Volume(volume, change))
             }
         }
         WEATHER_OPEN -> ParseResult.Ok(SkillAction.OpenWeather)

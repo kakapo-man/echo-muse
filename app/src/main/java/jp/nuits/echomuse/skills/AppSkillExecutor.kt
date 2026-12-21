@@ -31,6 +31,10 @@ interface SkillHost {
 
     /** Null when the picture is on screen, otherwise why it is not. */
     fun showImage(path: String, caption: String, seconds: Int?): String?
+
+    /** Null when the sound is about to play, otherwise why it is not. */
+    fun playSound(path: String): String?
+    fun stopSound()
 }
 
 /**
@@ -97,7 +101,10 @@ class AppSkillExecutor(
             ok(JSONObject().put("note", "Stopwatch screen is open; the user taps Start."))
         }
         is SkillAction.PlayYouTube -> playYouTube(action.query)
+        is SkillAction.PlaySound -> host.playSound(action.path)?.let { fail("failed: $it") } ?: ok()
+        is SkillAction.Volume -> volume(action)
         is SkillAction.Media -> {
+            if (action.command == MediaCommand.STOP || action.command == MediaCommand.PAUSE) host.stopSound()
             mediaKey(action.command)
             ok(JSONObject().put("action", action.command.wire))
         }
@@ -171,6 +178,16 @@ class AppSkillExecutor(
             JSONObject().put("title", hit.title).put("artist", hit.artist)
                 .put("playing", false).put("note", "The song page is open; the user taps the song to play it."),
         )
+    }
+
+    /** Muse's voice, chimes and music all follow the music volume. */
+    private fun volume(action: SkillAction.Volume): JSONObject {
+        val audio = context.getSystemService(AudioManager::class.java)
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val current = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val target = VolumeScale.index(current, max, action)
+        if (target != current) audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI)
+        return ok(JSONObject().put("volume", VolumeScale.percent(audio.getStreamVolume(AudioManager.STREAM_MUSIC), max)))
     }
 
     private fun mediaKey(command: MediaCommand) {
