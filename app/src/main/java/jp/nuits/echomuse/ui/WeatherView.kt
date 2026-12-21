@@ -21,7 +21,6 @@ import kotlin.math.sin
 class WeatherView(context: Context) : View(context) {
     private var report: WeatherReport? = null
     private var start: LocalDateTime? = null
-    private var night = false
 
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -33,13 +32,12 @@ class WeatherView(context: Context) : View(context) {
     private val dashes = DashPathEffect(floatArrayOf(7f, 6f), 0f)
     private val path = Path()
 
-    /** Redraws only when something shown changed; called every second by the clock. [dark] suits the night mode. */
-    fun update(next: WeatherReport?, now: LocalDateTime, dark: Boolean) {
+    /** Redraws only when something shown changed; called every second by the clock. */
+    fun update(next: WeatherReport?, now: LocalDateTime) {
         val from = now.withHour(now.hour / 3 * 3).withMinute(0).withSecond(0).withNano(0)
-        if (next === report && from == start && dark == night) return
+        if (next === report && from == start) return
         report = next
         start = from
-        night = dark
         val today = next?.forecast?.day(now.toLocalDate())
         contentDescription = if (next == null || today == null) null else
             "${next.place.name}の天気 ${WeatherSources.describe(next.forecast.codeAt(now) ?: today.code)} " +
@@ -52,10 +50,10 @@ class WeatherView(context: Context) : View(context) {
         val r = report ?: return
         val from = start ?: return
         val hours = r.forecast.upcoming(from, HOURS)
-        val ink = if (night) 0xFFE3E9F7.toInt() else 0xFF1C1C1E.toInt()
-        val soft = if (night) 0xFF8E9BBB.toInt() else 0xFF8A8A8E.toInt()
+        val ink = 0xFFE3E9F7.toInt()
+        val soft = 0xFFB4C1DF.toInt()
 
-        fill.color = if (night) 0xFF1B2447.toInt() else 0xF7FFFFFF.toInt()
+        fill.color = 0x4D0A1536 // the background shows through
         canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), 26f, 26f, fill)
         text.color = ink
         text.textSize = 17f
@@ -81,7 +79,7 @@ class WeatherView(context: Context) : View(context) {
         line.strokeWidth = 2f
         line.pathEffect = dashes
         curve(hours.filter { it.time in earlier }) { py(earlier.getValue(it.time).temperature) }
-        line.color = if (night) 0xFFC9D3EA.toInt() else 0xFF636366.toInt()
+        line.color = 0xFFC9D3EA.toInt()
         line.strokeWidth = 2.6f
         line.pathEffect = null
         curve(hours) { py(it.temperature) }
@@ -190,7 +188,7 @@ class WeatherView(context: Context) : View(context) {
 
     private companion object {
         const val HOURS = 25
-        const val SIDE = 34f
+        const val SIDE = 30f
         const val TOP = 34f
         const val BOTTOM = 90f
         const val HOT = 0xFFCB3A32.toInt()

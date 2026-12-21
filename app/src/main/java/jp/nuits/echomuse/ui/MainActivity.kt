@@ -366,7 +366,7 @@ class MainActivity : Activity() {
                 updateClockText()
                 walk.tick(standbyContainer.isShown && hasWindowFocus() && settingsOverlay.visibility != View.VISIBLE,
                     EchoMuseRuntime.state.value.nightDimEnabled)
-                EchoMuseRuntime.state.value.let { weatherView.update(it.weather, LocalDateTime.now(), it.nightDimEnabled) }
+                weatherView.update(EchoMuseRuntime.state.value.weather, LocalDateTime.now())
                 if (resumed && standbyContainer.isShown && SystemClock.uptimeMillis() >= nextStretch) {
                     renderState(EchoMuseRuntime.state.value)
                 }
@@ -393,13 +393,19 @@ class MainActivity : Activity() {
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
         nowPlayingTitle = line(21, true)
-        place(nowPlayingTitle, 96, 14, 252, 34)
+        place(nowPlayingTitle, 94, 14, 176, 34)
         nowPlayingArtist = line(16, false).apply { setTextColor(0xFFB4C1DF.toInt()) }
-        place(nowPlayingArtist, 96, 48, 252, 28)
-        place(roundButton(R.drawable.ic_previous, "前の曲") { nowPlaying.previous() }, 354, 19, 54, 54)
+        place(nowPlayingArtist, 94, 48, 176, 28)
         nowPlayingToggle = roundButton(R.drawable.ic_pause, "一時停止") { nowPlaying.togglePlay() }
-        place(nowPlayingToggle, 414, 19, 54, 54)
-        place(roundButton(R.drawable.ic_next, "次の曲") { nowPlaying.next() }, 474, 19, 54, 54)
+        val buttons = listOf(
+            roundButton(R.drawable.ic_previous, "前の曲") { nowPlaying.previous() },
+            nowPlayingToggle,
+            roundButton(R.drawable.ic_next, "次の曲") { nowPlaying.next() },
+        )
+        buttons.forEachIndexed { i, button ->
+            button.setPadding(11, 0, 11, 0)
+            place(button, 276 + 54 * i, 22, 48, 48)
+        }
     }
 
     private fun renderNowPlaying(now: NowPlaying?) {
@@ -756,9 +762,9 @@ class MainActivity : Activity() {
                 visibility = View.GONE
                 setOnClickListener { openWeather() }
             }
-            place(weatherView, 0, 108, 540, 168)
+            place(weatherView, 0, 108, 440, 168)
             nowPlayingPanel = buildNowPlayingPanel()
-            place(nowPlayingPanel, 0, 284, 540, 92)
+            place(nowPlayingPanel, 0, 284, 440, 92)
             // A note from Muse covers the song until it is cleared; the weather stays visible.
             pinnedNoticeView = label("", 20).apply {
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
@@ -767,7 +773,7 @@ class MainActivity : Activity() {
                 maxLines = 3
                 ellipsize = android.text.TextUtils.TruncateAt.END
             }
-            place(pinnedNoticeView, 0, 284, 540, 92)
+            place(pinnedNoticeView, 0, 284, 440, 92)
         }
         panel.place(clock, 38, 84, 540, 376)
         clock.pivotY = 105f
@@ -1213,7 +1219,7 @@ class MainActivity : Activity() {
         activityView.visibility = if (st.activity != null) View.VISIBLE else View.GONE
         activityView.text = st.activity?.text?.ifEmpty { "作業中" }
         linkStatusView.text = if (st.linkConnected) "" else st.linkStatusText
-        weatherView.update(st.weather, LocalDateTime.now(), st.nightDimEnabled)
+        weatherView.update(st.weather, LocalDateTime.now())
         val hasAvatar = st.errorSeverity == ErrorSeverity.NONE && st.avatarAssets.hasAnyMedia
         standbyPrimaryTitle.visibility = if (hasAvatar) View.GONE else View.VISIBLE
         if (hasAvatar) {
