@@ -466,7 +466,7 @@ class MainActivity : Activity() {
         val note = st.voiceNote
         val text = when {
             st.approvalPending -> "許可待ちがあります。スマホの Muse アプリで確認してください"
-            note == VoiceNoteState.RECORDING -> "● 聞いています\n話し終わると送ります\nここを押すと取り消し"
+            note == VoiceNoteState.RECORDING -> "● 聞いています\n話し終わると送ります"
             note == VoiceNoteState.SENDING -> "送っています…"
             note == VoiceNoteState.WAITING && message?.fromUser != true -> "送りました。返事を待っています…"
             note == VoiceNoteState.NOTHING_HEARD -> "声が聞こえませんでした"
@@ -897,7 +897,10 @@ class MainActivity : Activity() {
         talk = label("", 19, true).apply {
             isSingleLine = true
             setTextColor(ink)
-            setOnClickListener { standbyPrimaryCard.performClick() }
+            setOnClickListener {
+                if (EchoMuseRuntime.state.value.voiceNote == VoiceNoteState.RECORDING) EchoMuseRuntime.cancelVoiceNote()
+                else standbyPrimaryCard.performClick()
+            }
         }
         portrait.place(talk, 0, 286, 206, 52)
         noteButton = label("", 19, true).apply { setOnClickListener { EchoMuseRuntime.toggleVoiceNote() } }
@@ -1336,7 +1339,11 @@ class MainActivity : Activity() {
         val action = when (st.errorSeverity) {
             ErrorSeverity.AUTH_REQUIRED -> "再ペアリングを開始"
             ErrorSeverity.NETWORK_WARNING -> "再接続"
-            else -> if (blocked) "上のボタンでマイクをON" else "タップして話す"
+            else -> when {
+                blocked -> "上のボタンでマイクをON"
+                st.voiceNote == VoiceNoteState.RECORDING -> "取り消し"
+                else -> "タップして話す"
+            }
         }
         val recording = st.voiceNote == VoiceNoteState.RECORDING
         val noteText = if (recording) "今すぐ送る" else "声で送る"
@@ -1348,16 +1355,17 @@ class MainActivity : Activity() {
         }
         if (noteButton.text != noteText) {
             noteButton.text = noteText
-            noteButton.background = roundedBg(if (recording) 0xFFFF949A.toInt() else 0xFF2B3A6B.toInt(), 30f)
+            noteButton.background = roundedBg(if (recording) mint else 0xFF2B3A6B.toInt(), 30f)
             noteButton.setTextColor(if (recording) ink else Color.WHITE)
         }
         if (talk.text != action) {
             talk.text = action
             val inset = if (blocked || st.errorSeverity != ErrorSeverity.NONE) 0 else 14
             talk.setPadding(inset, 0, inset, 0)
-            talk.background = roundedBg(if (blocked) 0xFF39415F.toInt() else mint, 30f)
-            talk.setTextColor(if (blocked) Color.WHITE else ink)
+            talk.background = roundedBg(if (blocked || recording) 0xFF39415F.toInt() else mint, 30f)
+            talk.setTextColor(if (blocked || recording) Color.WHITE else ink)
             if (blocked || st.errorSeverity != ErrorSeverity.NONE) talk.setCompoundDrawables(null, null, null, null)
+            else if (recording) talk.icon(R.drawable.ic_close, 26, Color.WHITE)
             else talk.icon(R.drawable.ic_mic, 26, ink)
         }
         if (micState.tag != muted) {
