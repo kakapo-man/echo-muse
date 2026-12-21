@@ -379,6 +379,8 @@ class MainActivity : Activity() {
         private const val NIGHT_SLEEP_MS = 30 * 60_000L
         private const val BROWSER_HEIGHT = 60
         private const val DOING_HOLD_MS = 900L
+        private const val CLIP_FADE_MS = 250L
+        private const val TURN_HOLD_MS = 1_000L
         private const val CLIP_SETTLE_MS = 600L // a pause between two sentences is no reason to switch
     }
 
@@ -576,17 +578,7 @@ class MainActivity : Activity() {
         }
         // The clip begins with Muse's eyes closed.
         uiScope.launch {
-            val still = withContext(Dispatchers.IO) {
-                val reader = android.media.MediaMetadataRetriever()
-                try {
-                    reader.setDataSource(clip!!.path)
-                    reader.getFrameAtTime(0)
-                } catch (_: RuntimeException) {
-                    null
-                } finally {
-                    reader.release()
-                }
-            }
+            val still = withContext(Dispatchers.IO) { firstPicture(clip!!) }
             if (idleAct != IdleAct.SLEEP) return@launch
             if (still == null) endIdleAct() else idleActView.start(act, still)
             if (resumed) renderState(EchoMuseRuntime.state.value)
@@ -1363,12 +1355,12 @@ class MainActivity : Activity() {
         }
 
         // Perimeter frame signal
+        val turn = steadyTurn(st)
         val sig = when {
-            st.callPhase == CallPhase.CONNECTING || st.callPhase == CallPhase.WAKING_VM ->
-                PerimeterFrameView.SignalMode.CONNECTING
-            st.callPhase == CallPhase.LISTENING -> PerimeterFrameView.SignalMode.LISTENING
-            st.callPhase == CallPhase.THINKING -> PerimeterFrameView.SignalMode.THINKING
-            st.callPhase == CallPhase.SPEAKING -> PerimeterFrameView.SignalMode.SPEAKING
+            turn == Turn.CONNECT -> PerimeterFrameView.SignalMode.CONNECTING
+            turn == Turn.LISTEN -> PerimeterFrameView.SignalMode.LISTENING
+            turn == Turn.WAIT || turn == Turn.WORK -> PerimeterFrameView.SignalMode.THINKING
+            turn == Turn.SPEAK -> PerimeterFrameView.SignalMode.SPEAKING
             st.errorSeverity == ErrorSeverity.AUTH_REQUIRED -> PerimeterFrameView.SignalMode.ERROR
             st.errorSeverity == ErrorSeverity.NETWORK_WARNING -> PerimeterFrameView.SignalMode.WARNING
             else -> PerimeterFrameView.SignalMode.OFF
@@ -1387,7 +1379,7 @@ class MainActivity : Activity() {
 
         when (stage) {
             ScreenStage.STANDBY -> renderStandby(st)
-            ScreenStage.CALL -> { endIdleAct(); renderCall(st) }
+            ScreenStage.CALL -> { endIdleAct(); renderCall(st, turn) }
             ScreenStage.SETUP -> renderSetup(st)
         }
         renderCard(st.card, stage)
@@ -1569,7 +1561,39 @@ class MainActivity : Activity() {
         CallVoice.SILENT -> "サイレント"
     }
 
-    private fun renderCall(st: EchoMuseUiState) {
+    /** Whose turn it is in a call. [WORK]: Muse goes on with a task, but listens. */
+    private enum class Turn { NONE, CONNECT, WAIT, WORK, LISTEN, SPEAK }
+
+    private var shownTurn = Turn.NONE
+    private var listenSince = 0L
+
+    /**
+     * Between the steps of its work Muse is free for a moment. "Speak now" therefore appears only when it lasts, so
+     * a search is one stretch of violet and not a flicker between the colours.
+     */
+    private fun steadyTurn(st: EchoMuseUiState): Turn {
+        val now = SystemClock.uptimeMillis()
+        val turn = when (st.callPhase) {
+            CallPhase.IDLE -> Turn.NONE
+            CallPhase.CONNECTING, CallPhase.WAKING_VM -> Turn.CONNECT
+            CallPhase.THINKING -> Turn.WAIT
+            CallPhase.SPEAKING -> Turn.SPEAK
+            CallPhase.LISTENING -> if (st.workingHere) Turn.WORK else Turn.LISTEN
+        }
+        if (turn != Turn.LISTEN) {
+            listenSince = 0L
+            shownTurn = turn
+        } else if (shownTurn != Turn.LISTEN) {
+            if (listenSince == 0L) {
+                listenSince = now
+                if (shownTurn != Turn.CONNECT) callStatus.postDelayed({ if (resumed) renderState(EchoMuseRuntime.state.value) }, TURN_HOLD_MS + 20)
+            }
+            if (shownTurn == Turn.CONNECT || shownTurn == Turn.NONE || now - listenSince >= TURN_HOLD_MS) shownTurn = Turn.LISTEN
+        }
+        return shownTurn
+    }
+
+    private fun renderCall(st: EchoMuseUiState, turn: Turn) {
         callName.text = st.museName
         if (voiceButton.tag != st.callVoice) {
             voiceButton.tag = st.callVoice
@@ -1584,11 +1608,12 @@ class MainActivity : Activity() {
         callStatus.show(when {
             st.callPhase == CallPhase.CONNECTING -> CallStatus(SKY, null, "つないでいます", "少しお待ちください")
             st.callPhase == CallPhase.WAKING_VM -> CallStatus(SKY, null, "Muse を起こしています", "5〜15秒かかります")
-            st.callPhase == CallPhase.THINKING -> CallStatus(VIOLET, null, if (st.composing) "返事を書いています" else "考えています", "")
-            st.callPhase == CallPhase.SPEAKING -> CallStatus(GREEN, R.drawable.ic_sound, if (st.callVoice == CallVoice.ON) "Muse が話しています" else "Muse が答えています", "")
+            turn == Turn.WAIT -> CallStatus(VIOLET, null, if (st.composing) "返事を書いています" else "考えています", "")
+            turn == Turn.SPEAK -> CallStatus(GREEN, R.drawable.ic_sound, if (st.callVoice == CallVoice.ON) "Muse が話しています" else "Muse が答えています", "")
+            turn == Turn.WORK && !st.hardwareMicMuted -> CallStatus(VIOLET, R.drawable.ic_mic, if (st.browser?.finished == false) "検索中" else "作業中", "話しかけてもOK", listening = true)
             st.hardwareMicMuted -> CallStatus(RED, R.drawable.ic_muted, "マイクが OFF です", "上のボタンで ON")
             countdown -> CallStatus(AMBER, R.drawable.ic_mic, "あと${st.hangupSeconds}秒で終了", "話すと続きます")
-            else -> CallStatus(CYAN, R.drawable.ic_mic, "話してください", if (st.workingHere) "作業も続けています" else "", listening = true)
+            else -> CallStatus(CYAN, R.drawable.ic_mic, "話してください", "", listening = true)
         }, st.micRms)
         // Keep the surface attached while waiting for the first live frame.
         val live = st.videoCallEnabled && st.liveVideoActive
@@ -1604,11 +1629,10 @@ class MainActivity : Activity() {
             applyAspectFitMatrix(callLiveVideoView, lastLiveVideoW, lastLiveVideoH)
         }
         val assets = st.avatarAssets
-        val clip = if (st.videoCallEnabled) null else when (st.callPhase) {
-            CallPhase.CONNECTING, CallPhase.WAKING_VM -> assets.wakingClip
-            CallPhase.THINKING -> workClip(st.activity, assets)
-            CallPhase.LISTENING -> if (st.workingHere) workClip(st.activity, assets) else assets.idleClip
-            CallPhase.SPEAKING -> assets.extraClips[AvatarSync.CLIP_CALL_IDLE] ?: assets.idleClip
+        val clip = if (st.videoCallEnabled) null else when (turn) {
+            Turn.CONNECT -> assets.wakingClip
+            Turn.WAIT, Turn.WORK -> workClip(st.activity, assets)
+            Turn.SPEAK -> assets.extraClips[AvatarSync.CLIP_CALL_IDLE] ?: assets.idleClip
             else -> assets.idleClip
         }
         val now = SystemClock.uptimeMillis()
@@ -1815,7 +1839,7 @@ class MainActivity : Activity() {
 
     private fun stillCacheKey(assets: AvatarAssets): String? {
         val file = assets.stillFile?.takeIf { it.isFile } ?: return null
-        return "${assets.ownerKey}|${file.absolutePath}|${assets.revision}|${assets.stillVersion}|${file.lastModified()}|${file.length()}"
+        return "${assets.idleClip?.lastModified()}|${assets.ownerKey}|${file.absolutePath}|${assets.revision}|${assets.stillVersion}|${file.lastModified()}|${file.length()}"
     }
 
     private fun ensureStillBitmapLoaded(assets: AvatarAssets) {
@@ -1831,6 +1855,26 @@ class MainActivity : Activity() {
             }
         } else {
             null
+        }
+        // Seen until a clip runs. The account's still has a grey background and other colours than the clips.
+        val clip = assets.idleClip ?: return
+        uiScope.launch {
+            val picture = withContext(Dispatchers.IO) { firstPicture(clip) } ?: return@launch
+            if (loadedStillKey != key) return@launch
+            loadedStillBitmap = picture
+            if (resumed) renderState(EchoMuseRuntime.state.value)
+        }
+    }
+
+    private fun firstPicture(clip: File): Bitmap? {
+        val reader = android.media.MediaMetadataRetriever()
+        return try {
+            reader.setDataSource(clip.path)
+            reader.getFrameAtTime(0)
+        } catch (_: RuntimeException) {
+            null
+        } finally {
+            reader.release()
         }
     }
 
@@ -1859,13 +1903,9 @@ class MainActivity : Activity() {
     private fun showClip(view: TextureView, file: File?, assets: AvatarAssets) {
         view.visibility = if (file == null) View.GONE else View.VISIBLE
         if (view === clipTarget && playingClip == file && playingAssets == assets) return
-        // A small bounce covers the cut from one movement to another.
-        if (view === clipTarget && playingClip != null && playingClip != file) {
-            view.scaleX = .92f
-            view.scaleY = .92f
-            view.animate().scaleX(1f).scaleY(1f).setInterpolator(android.view.animation.OvershootInterpolator()).setDuration(350).start()
-        }
+        val lastFrame = if (view === clipTarget && clipVisible && file != null && resumed && view.isShown) view.bitmap else null
         releaseClip()
+        if (file == null) lastPictures[view]?.visibility = View.GONE
         if (!resumed || file == null) return
         val texture = view.surfaceTexture ?: return
         val player = MediaPlayer()
@@ -1873,6 +1913,21 @@ class MainActivity : Activity() {
         clipTarget = view
         playingClip = file
         playingAssets = assets
+        // The new clip fades in over the last picture of the old one, or over the still behind the view.
+        view.animate().cancel()
+        view.alpha = 0f
+        (view.parent as? View)?.let { lastPicture(view).apply {
+            animate().cancel()
+            alpha = 1f
+            imageMatrix = view.getTransform(null)
+            setImageBitmap(lastFrame)
+            visibility = if (lastFrame == null) View.GONE else View.VISIBLE
+        } }
+        fun appear() {
+            if (player !== clipPlayer || clipVisible) return
+            clipVisible = true
+            view.animate().alpha(1f).setDuration(CLIP_FADE_MS).withEndAction { lastPicture(view).apply { visibility = View.GONE; setImageBitmap(null) } }.start()
+        }
         try {
             player.setDataSource(file.absolutePath)
             val surface = Surface(texture)
@@ -1886,7 +1941,16 @@ class MainActivity : Activity() {
             player.setOnVideoSizeChangedListener { mp, w, h ->
                 if (mp === clipPlayer) fitClip(view, w, h)
             }
-            player.setOnPreparedListener { if (it === clipPlayer) it.start() }
+            player.setOnInfoListener { _, what, _ ->
+                if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) appear()
+                false
+            }
+            player.setOnPreparedListener {
+                if (it === clipPlayer) {
+                    it.start()
+                    view.postDelayed({ appear() }, 500L) // in case the first picture is not announced
+                }
+            }
             player.setOnErrorListener { mp, _, _ ->
                 if (mp === clipPlayer) releaseClip()
                 true
@@ -1897,7 +1961,22 @@ class MainActivity : Activity() {
         }
     }
 
+    private val lastPictures = HashMap<TextureView, ImageView>()
+
+    /** Lies directly below [view]. */
+    private fun lastPicture(view: TextureView): ImageView = lastPictures.getOrPut(view) {
+        ImageView(this).apply {
+            scaleType = ImageView.ScaleType.MATRIX
+            visibility = View.GONE
+            val parent = view.parent as FrameLayout
+            parent.addView(this, parent.indexOfChild(view), FrameLayout.LayoutParams(view.layoutParams as FrameLayout.LayoutParams))
+        }
+    }
+
+    private var clipVisible = false
+
     private fun releaseClip() {
+        clipVisible = false
         val player = clipPlayer
         clipPlayer = null
         clipTarget = null
