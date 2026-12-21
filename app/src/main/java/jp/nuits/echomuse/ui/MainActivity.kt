@@ -257,6 +257,7 @@ class MainActivity : Activity() {
     private lateinit var nowPlayingToggle: TextView
     private val nowPlaying by lazy { NowPlayingSource(this, ::renderNowPlaying) }
     private lateinit var linkStatusView: TextView
+    private lateinit var messageView: TextView
     private var renderedCardId: Long? = null
 
     // Mode containers
@@ -327,6 +328,7 @@ class MainActivity : Activity() {
         private val TIME_FMT = DateTimeFormatter.ofPattern("HH:mm")
         private val DATE_FMT = DateTimeFormatter.ofPattern("M月d日　EEEE", Locale.JAPANESE)
         private const val REQ_PERMISSIONS = 2001
+        private val MESSAGE_TIME_FMT = java.text.SimpleDateFormat("H:mm", Locale.JAPANESE)
         private const val WEATHER_SHORT = 166
         private const val WEATHER_TALL = 268
     }
@@ -404,6 +406,24 @@ class MainActivity : Activity() {
         }
         nowPlayingToggle.icon(if (now.playing) R.drawable.ic_pause else R.drawable.ic_play, 26)
         nowPlayingToggle.contentDescription = if (now.playing) "一時停止" else "再生"
+    }
+
+    /** The line under the portrait: a waiting approval first, then the latest message Muse sent on its own. */
+    private fun renderMessage(st: EchoMuseUiState) {
+        val message = st.chatMessage
+        messageView.visibility = if (st.approvalPending || message != null) View.VISIBLE else View.GONE
+        val text = when {
+            st.approvalPending -> "許可待ちがあります。スマホの Muse アプリで確認してください"
+            message != null -> MESSAGE_TIME_FMT.format(java.util.Date(message.atMs)) + "  " + message.text.replace(Regex("\\s+"), " ")
+            else -> ""
+        }
+        if (messageView.text.toString() == text) return
+        messageView.text = text
+        messageView.background = roundedBg(if (st.approvalPending) 0xFFFFD38A.toInt() else 0xFF1B2447.toInt(), 20f)
+        messageView.setTextColor(if (st.approvalPending) ink else Color.WHITE)
+        if (st.approvalPending) messageView.setOnClickListener(null)
+        else messageView.setOnClickListener { EchoMuseRuntime.openChatMessage() }
+        messageView.isClickable = !st.approvalPending
     }
 
     /** The chart uses the whole column unless a song or a note needs the row below it. */
@@ -754,6 +774,15 @@ class MainActivity : Activity() {
             setOnClickListener { standbyPrimaryCard.performClick() }
         }
         portrait.place(talk, 34, 284, 260, 60)
+        messageView = label("", 17).apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setPadding(16, 4, 16, 4)
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setLineSpacing(3f, 1f)
+            visibility = View.GONE
+        }
+        portrait.place(messageView, 0, 354, 328, 62)
         walk = StandbyMotion(panel, lake, shade, portrait, clock, listOf(gear, standbyNightBtn, brand))
     }
 
@@ -1134,6 +1163,7 @@ class MainActivity : Activity() {
         pinnedNoticeView.text = st.pinnedNotice
         pinnedNoticeView.visibility = if (st.pinnedNotice.isEmpty()) View.GONE else View.VISIBLE
         fitWeather()
+        renderMessage(st)
         linkStatusView.text = if (st.linkConnected) "" else st.linkStatusText
         weatherView.update(st.weather, LocalDateTime.now())
         val hasAvatar = st.errorSeverity == ErrorSeverity.NONE && st.avatarAssets.hasAnyMedia

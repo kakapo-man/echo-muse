@@ -58,6 +58,9 @@ import jp.nuits.echomuse.audio.AndroidMic24kCapture
 import jp.nuits.echomuse.audio.AndroidPcm24kTrack
 import jp.nuits.echomuse.audio.EarconPlayer
 import jp.nuits.echomuse.ble.AndroidBlePairingServer
+import jp.nuits.echomuse.protocol.ChatFeed
+import jp.nuits.echomuse.protocol.ChatInbox
+import jp.nuits.echomuse.protocol.ChatMessage
 import jp.nuits.echomuse.protocol.AuthRejectionGate
 import jp.nuits.echomuse.protocol.AvatarAssets
 import jp.nuits.echomuse.protocol.AvatarSync
@@ -138,6 +141,8 @@ data class EchoMuseUiState(
     val transcriptText: String = "",
     val hangupSeconds: Int = 0,
     val pinnedNotice: String = "",
+    val chatMessage: ChatMessage? = null,
+    val approvalPending: Boolean = false,
     val card: DisplayCard? = null,
     val cardAnswer: CardAnswer? = null,
     val weather: WeatherReport? = null,
@@ -374,7 +379,8 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
     internal fun runSkillFromAdmin(name: String, params: String) {
         scope.launch {
             val result = try {
-                executeDeviceCommand(name, JSONObject(params))
+                if (name == "chat.event") handleChatEvent(JSONObject(params), null)
+                else executeDeviceCommand(name, JSONObject(params))
             } catch (_: org.json.JSONException) {
                 "params is not a JSON object"
             }
@@ -385,6 +391,60 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
     /** `#hour` skips the ads above the hourly forecast. */
     fun weatherPageUrl(): String = _state.value.weather?.place?.yahooUrl?.ifEmpty { null }?.let { "$it#hour" }
         ?: WeatherSources.YAHOO_TOP
+
+    private var chatFeedJob: Job? = null
+
+    private fun ensureChatFeedLoop() {
+        if (chatFeedJob?.isActive == true) return
+        chatFeedJob = scope.launch {
+            while (isActive) {
+                val link = activeControlLink.get()
+                val session = link?.session?.takeIf { it.isReadyAndOpen }
+                if (link != null && session != null) {
+                    try {
+                        ChatFeed.follow(session) { handleChatEvent(it, link.ownerKey) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "chat feed: ${e.message}")
+                    }
+                    _state.update { it.copy(approvalPending = false) } // the next snapshot says it again
+                }
+                delay(5_000L)
+            }
+        }
+    }
+
+    private val chatInbox = ChatInbox()
+
+    private fun handleChatEvent(event: JSONObject, ownerKey: String?) {
+        val update = synchronized(chatInbox) { chatInbox.feed(event, System.currentTimeMillis()) } ?: return
+        when (update) {
+            is ChatInbox.Update.Approval -> _state.update {
+                if (ownerKey != null && it.pairedOwnerKey != ownerKey) it else it.copy(approvalPending = update.pending)
+            }
+            is ChatInbox.Update.Message -> {
+                // What Muse says in a call is already on the call screen.
+                val inCall = _state.value.callPhase != CallPhase.IDLE
+                Log.i(TAG, "chat message from Muse, shown=${!inCall}")
+                val message = update.message.copy(text = sanitizeDisplayText(update.message.text).trim())
+                if (!inCall && message.text.isNotEmpty()) _state.update {
+                    if (ownerKey != null && it.pairedOwnerKey != ownerKey) it else it.copy(chatMessage = message)
+                }
+            }
+            ChatInbox.Update.Answer -> Log.i(TAG, "chat answer to the owner, not shown")
+        }
+    }
+
+    /** Opens the whole message as a card and takes it off the standby screen. */
+    fun openChatMessage() {
+        val message = _state.value.chatMessage ?: return
+        val id = nextCardId.incrementAndGet()
+        _state.update {
+            if (it.chatMessage !== message) it
+            else it.copy(chatMessage = null, card = DisplayCard("${it.museName} からのメッセージ", message.text, id = id))
+        }
+    }
 
     private var weatherRepository: WeatherRepository? = null
     private var weatherLoopJob: Job? = null
@@ -490,6 +550,8 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 },
                 pinnedNotice = if (sameOwner) prev.pinnedNotice else "",
                 card = if (sameOwner) prev.card else null,
+                chatMessage = if (sameOwner) prev.chatMessage else null,
+                approvalPending = sameOwner && prev.approvalPending,
                 transcriptText = if (sameOwner) prev.transcriptText else "",
                 linkStatusText = if (pairing == null) {
                     "未ペアリング"
@@ -756,6 +818,8 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 avatarAssets = AvatarAssets(),
                 pinnedNotice = "",
                 card = null,
+                chatMessage = null,
+                approvalPending = false,
                 transcriptText = "",
                 setupOverrideStep = 2,
             )
@@ -1559,6 +1623,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         ensureTokenRotationLoop()
         ensureAvatarSyncLoop()
         ensureWeatherLoop()
+        ensureChatFeedLoop()
         if (_state.value.hasMicPermission) {
             ensureAudioLoop()
         }
@@ -1836,6 +1901,8 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     },
                     pinnedNotice = if (sameOwner) prev.pinnedNotice else "",
                 card = if (sameOwner) prev.card else null,
+                chatMessage = if (sameOwner) prev.chatMessage else null,
+                approvalPending = sameOwner && prev.approvalPending,
                     transcriptText = if (sameOwner) prev.transcriptText else "",
                     errorSeverity = ErrorSeverity.NONE,
                     errorMessage = "",
@@ -2054,6 +2121,8 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 museName = "Muse",
                 pinnedNotice = "",
                 card = null,
+                chatMessage = null,
+                approvalPending = false,
                 transcriptText = "",
                 setupOverrideStep = if (s.hasSdkToken) 2 else 1,
                 errorSeverity = ErrorSeverity.AUTH_REQUIRED,
