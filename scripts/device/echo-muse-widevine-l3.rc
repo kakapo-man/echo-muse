@@ -1,0 +1,4 @@
+# echo-muse: hide the crashing Widevine L1 library so the DRM service falls back to L3.
+# Undo: delete this file and reboot. The original library is not modified.
+on post-fs-data
+    mount none /system/etc/echo-muse-empty.so /system/vendor/lib/liboemcrypto.so bind
