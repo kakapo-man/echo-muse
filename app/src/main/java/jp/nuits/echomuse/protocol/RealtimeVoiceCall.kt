@@ -241,6 +241,8 @@ internal class RealtimeVoiceCall(
     private val session: LinkSession,
     private val deviceId: String,
     private val silenceTimer: CallSilenceTimer,
+    /** Drops the sound of the answers, so the microphone need not wait for it. */
+    private val quiet: () -> Boolean = { false },
     /** Muse still works on what was asked, although the conversation itself rests. */
     private val busyElsewhere: () -> Boolean = { false },
     private val screen: Boolean = true,
@@ -664,7 +666,7 @@ internal class RealtimeVoiceCall(
     }
 
     private fun queuePcmLocked(pcm: ByteArray) {
-        if (playbackBytes + pcm.size > MAX_PLAYBACK_BYTES) return
+        if (quiet() || playbackBytes + pcm.size > MAX_PLAYBACK_BYTES) return
         var offset = 0
         while (offset < pcm.size) {
             val end = minOf(offset + FRAME_BYTES, pcm.size)
@@ -688,6 +690,19 @@ internal class RealtimeVoiceCall(
             waitingItems.clear()
             waitingBytes = 0
         }
+    }
+
+    /** Discards the sound that waits to be played, but not the words. */
+    fun dropSound() {
+        synchronized(lock) {
+            waitingItems.removeAll { it is HeldItem.Audio }
+            waitingBytes = 0
+            playbackQueue.clear()
+            playbackBytes = 0
+            audibleFrames = 0
+            playingUntilMs = 0L
+        }
+        try { sinkRef.flushPcm() } catch (_: Exception) {}
     }
 
     private fun flushAllPlayback() {

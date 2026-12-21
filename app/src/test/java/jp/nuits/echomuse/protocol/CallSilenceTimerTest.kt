@@ -24,6 +24,13 @@ class CallSilenceTimerTest {
         assertTrue(timer.expired(false, 76_000))
     }
 
+    @Test fun aTextToReadWaitsLonger() {
+        timer.reply("あ".repeat(100), toRead = true)
+        assertFalse(timer.expired(false, 0))
+        assertFalse(timer.expired(false, 26_999))
+        assertTrue(timer.expired(false, 27_000))
+    }
+
     @Test fun questionWaitsThirtySeconds() {
         for (text in listOf("どうですか？", "Ready? ", "始めましょうか。")) {
             timer.reply(text)

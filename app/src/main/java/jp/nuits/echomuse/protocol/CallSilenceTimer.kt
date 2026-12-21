@@ -12,11 +12,13 @@ internal class CallSilenceTimer(private val onCountdown: (Int) -> Unit) {
         sinceMs = null
     }
 
+    /** [toRead]: the answer was not heard but has to be read, which takes longer the longer it is. */
     @Synchronized
-    fun reply(text: String) {
+    fun reply(text: String, toRead: Boolean = false) {
         val end = text.trimEnd { it.isWhitespace() || it in "。.!！…」』）”" }
         timeoutMs = if (end.endsWith('?') || end.endsWith('？') || end.endsWith("ですか") ||
             end.endsWith("ますか") || end.endsWith("しょうか")) 30_000L else 15_000L
+        if (toRead) timeoutMs += (text.length * 120L).coerceAtMost(60_000L)
         sinceMs = null
     }
 

@@ -78,6 +78,7 @@ import jp.nuits.echomuse.protocol.TalkLog
 import jp.nuits.echomuse.protocol.VmFiles
 import jp.nuits.echomuse.protocol.ChatFeed
 import jp.nuits.echomuse.protocol.ChatInbox
+import jp.nuits.echomuse.protocol.CallCaptions
 import jp.nuits.echomuse.protocol.ChatMessage
 import jp.nuits.echomuse.protocol.ChatSend
 import jp.nuits.echomuse.protocol.AuthRejectionGate
@@ -136,6 +137,9 @@ enum class ErrorSeverity {
 /** A picture from Muse shown over the whole screen. */
 class ShownImage(val bitmap: Bitmap, val caption: String, val id: Long, /** Of a document, read by scrolling. */ val pages: List<Bitmap> = emptyList())
 
+/** How Muse answers in a call: aloud, the same without the sound, or as whole texts that need no waiting. */
+enum class CallVoice { ON, MUTED, SILENT }
+
 /** A request spoken on the standby screen and sent to the chat without a call. */
 enum class VoiceNoteState { NONE, RECORDING, SENDING, WAITING, NOTHING_HEARD, FAILED }
 
@@ -188,8 +192,7 @@ data class EchoMuseUiState(
     val weather: WeatherReport? = null,
     val nightDimEnabled: Boolean = false,
     val videoCallEnabled: Boolean = false,
-    /** Calls without Muse's voice: its words are only shown. */
-    val quietCalls: Boolean = false,
+    val callVoice: CallVoice = CallVoice.ON,
     val avatarAssets: AvatarAssets = AvatarAssets(),
     val liveVideoActive: Boolean = false,
     val liveVideoWidth: Int = 0,
@@ -355,9 +358,10 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 sharedLog = SharedLog(File(ctx.filesDir, "shared-items.json"))
                 weatherRepository = WeatherRepository(File(ctx.filesDir, "weather-place.json"))
                 val videoCall = uiPrefs(ctx).getBoolean(PREF_VIDEO_CALL, false)
-                val quiet = uiPrefs(ctx).getBoolean(PREF_QUIET_CALLS, false)
-                EarconPlayer.quiet = quiet
-                _state.update { it.copy(videoCallEnabled = videoCall, quietCalls = quiet) }
+                val voice = uiPrefs(ctx).getString(PREF_CALL_VOICE, null)
+                    ?.let { name -> CallVoice.values().find { it.name == name } } ?: CallVoice.ON
+                EarconPlayer.quiet = voice != CallVoice.ON
+                _state.update { it.copy(videoCallEnabled = videoCall, callVoice = voice) }
             }
         }
         refreshStateFromDisk()
@@ -394,16 +398,20 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
     }
 
     /** Works at once, also while Muse speaks, and stays for later calls. */
-    fun toggleQuietCalls() {
-        val quiet = _state.updateAndGet { it.copy(quietCalls = !it.quietCalls) }.quietCalls
-        EarconPlayer.quiet = quiet
-        synchronized(callLock) { activeCallTrack?.setQuiet(quiet) }
+    fun setCallVoice(voice: CallVoice) {
+        _state.update { it.copy(callVoice = voice) }
+        EarconPlayer.quiet = voice != CallVoice.ON
+        val call = synchronized(callLock) {
+            activeCallTrack?.setQuiet(voice != CallVoice.ON)
+            currentVoiceCall.takeIf { activeCallTrack != null }
+        }
+        if (voice == CallVoice.SILENT) call?.dropSound()
         keepCallOpen()
-        appContext?.let { uiPrefs(it).edit().putBoolean(PREF_QUIET_CALLS, quiet).apply() }
-        Log.i(TAG, "quiet calls: $quiet")
+        appContext?.let { uiPrefs(it).edit().putString(PREF_CALL_VOICE, voice.name).apply() }
+        Log.i(TAG, "call voice: $voice")
     }
 
-    private const val PREF_QUIET_CALLS = "quiet_calls"
+    private const val PREF_CALL_VOICE = "call_voice"
     private const val PREF_VIDEO_CALL = "video_call"
     private const val PREF_CHAT_READ_AT = "chat_read_at"
     private fun uiPrefs(ctx: Context) = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE)
@@ -829,11 +837,33 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 
     fun closeImage(id: Long) = _state.update { if (it.image?.id == id) it.copy(image = null) else it }
 
+    /** Takes the place of the microphone in a call held for testing: a request, then silence. */
+    @Volatile
+    private var testSpeech: java.util.Queue<ByteArray>? = null
+
+    private suspend fun callWithTestSpeech() {
+        val wav = File(appContext!!.filesDir, "voice-note-test.wav").readBytes()
+        val frames = java.util.concurrent.ConcurrentLinkedQueue<ByteArray>()
+        testSpeech = frames
+        try {
+            startVoiceCall()
+            withTimeoutOrNull(30_000L) { state.first { it.callPhase == CallPhase.LISTENING } } ?: return
+            for (from in 44 until wav.size - RealtimeVoiceCall.FRAME_BYTES step RealtimeVoiceCall.FRAME_BYTES) {
+                frames.add(wav.copyOfRange(from, from + RealtimeVoiceCall.FRAME_BYTES))
+            }
+            state.first { it.callPhase == CallPhase.IDLE }
+        } finally {
+            hangupCall("test")
+            testSpeech = null
+        }
+    }
+
     /** Runs a Muse command from `adb shell am broadcast` for testing without talking to Muse. */
     internal fun runSkillFromAdmin(name: String, params: String) {
         scope.launch {
             val result = try {
                 if (name == "chat.event") handleChatEvent(JSONObject(params), null)
+                else if (name == "call.voice_file") callWithTestSpeech()
                 else if (name == "chat.voice_file") sendVoiceNote(File(appContext!!.filesDir, "voice-note-test.wav").readBytes())
                 else executeDeviceCommand(name, JSONObject(params))
             } catch (_: org.json.JSONException) {
@@ -1661,7 +1691,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     }
                     track = createdTrack
                     activeCallTrack = createdTrack
-                    createdTrack.setQuiet(_state.value.quietCalls)
+                    createdTrack.setQuiet(_state.value.callVoice != CallVoice.ON)
                 }
 
                 val pcmSource = object : VoicePcmSource {
@@ -1686,10 +1716,9 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                         Log.i(TAG, "Silence countdown: $seconds")
                     }
                 }
-                var activeRespId: String? = null
-                val captions = ArrayList<TalkLine>()
+                val captions = CallCaptions { _state.value.callVoice == CallVoice.SILENT }
                 fun showCaptions() {
-                    val now = captions.toList()
+                    val now = captions.shown()
                     _state.update { s ->
                         if (isCallGenActive(callGen) && s.callPhase != CallPhase.IDLE) s.copy(callLines = now) else s // the phase follows the sound
                     }
@@ -1704,6 +1733,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                         screen = true,
                         halfDuplex = true,
                         silenceTimer = silenceTimer,
+                        quiet = { _state.value.callVoice == CallVoice.SILENT },
                         busyElsewhere = { _state.value.workingHere },
                         overallTimeoutSec = 300.0,
                         onRemoteCleanupFailed = { failedCallId, bodyBytes ->
@@ -1733,25 +1763,21 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                                     }
                                 }
                                 is VoiceCallEvent.TranscriptDelta -> {
-                                    val cleaned = sanitizeDisplayText(ev.text)
-                                    if (ev.responseId != activeRespId || captions.isEmpty()) {
-                                        activeRespId = ev.responseId
-                                        captions.add(TalkLine("", false, "", System.currentTimeMillis()))
-                                    }
-                                    val line = captions.last().let { it.copy(text = it.text + cleaned) }
-                                    captions[captions.lastIndex] = line
-                                    silenceTimer.reply(line.text.takeLast(32))
+                                    val text = captions.delta(ev.responseId, sanitizeDisplayText(ev.text), System.currentTimeMillis())
+                                    silenceTimer.reply(text, toRead = _state.value.callVoice == CallVoice.SILENT)
                                     showCaptions()
                                 }
                                 is VoiceCallEvent.TranscriptDone -> {
                                     val cleaned = sanitizeDisplayText(ev.text)
                                     if (cleaned.isNotEmpty()) {
-                                        silenceTimer.reply(cleaned)
-                                        if (captions.isEmpty()) captions.add(TalkLine("", false, cleaned, System.currentTimeMillis()))
+                                        silenceTimer.reply(cleaned, toRead = _state.value.callVoice == CallVoice.SILENT)
+                                        captions.done(cleaned, System.currentTimeMillis())
                                         showCaptions()
+                                        if (_state.value.callVoice == CallVoice.SILENT) Log.i(TAG, "quiet answer complete")
                                     }
                                 }
                                 is VoiceCallEvent.AudioLevel -> {
+                                    if (!ev.speaking && !ev.thinking && captions.stopped()) showCaptions()
                                     _state.update { s ->
                                         if (!isCallGenActive(callGen) || s.callPhase == CallPhase.IDLE) s
                                         else {
@@ -2882,7 +2908,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                         val callActive = isCallActive
                         if (callActive) {
                             // Muse must not hear the sound it plays as the user's voice.
-                            val pcmBytes = if (soundPlayer?.isPlaying == true) ByteArray(readTotal * 2)
+                            val pcmBytes = testSpeech?.let { it.poll() ?: ByteArray(readTotal * 2) } ?: if (soundPlayer?.isPlaying == true) ByteArray(readTotal * 2)
                                 else AndroidMic24kCapture.shortsToLittleEndianBytes(frameShorts, readTotal)
                             preRollBuffer.pushFrame(pcmBytes, nowElapsed)
                         }

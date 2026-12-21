@@ -77,6 +77,7 @@ import jp.nuits.echomuse.protocol.AvatarAssets
 import jp.nuits.echomuse.protocol.AvatarSync
 import jp.nuits.echomuse.protocol.GadgetStateStore
 import jp.nuits.echomuse.service.CallPhase
+import jp.nuits.echomuse.service.CallVoice
 import jp.nuits.echomuse.service.EchoMuseRuntime
 import jp.nuits.echomuse.service.EchoMuseService
 import jp.nuits.echomuse.service.EchoMuseUiState
@@ -327,8 +328,8 @@ class MainActivity : Activity() {
     private lateinit var jumpLatestBtn: TextView
     private lateinit var bargeInBtn: TextView
     private lateinit var callName: TextView
-    private lateinit var quietButton: TextView
-    private lateinit var quietOption: TextView
+    private lateinit var voiceButton: TextView
+    private lateinit var voiceOptions: List<TextView>
 
     // Avatar & live H.264 media state
     private var loadedStillKey: String? = null
@@ -944,12 +945,16 @@ class MainActivity : Activity() {
             icon(R.drawable.ic_wave, 34, mint)
         }
         // Left: Muse as large as on the standby screen, and the buttons. Right: the conversation.
-        place(callName, 30, 15, 170, 44)
-        quietButton = label("", 18, true).apply {
-            setPadding(14, 0, 14, 0)
-            setOnClickListener { EchoMuseRuntime.toggleQuietCalls() }
+        place(callName, 30, 15, 144, 44)
+        voiceButton = label("", 18, true).apply {
+            setPadding(12, 0, 12, 0)
+            isSingleLine = true
+            setOnClickListener {
+                val voices = CallVoice.values()
+                EchoMuseRuntime.setCallVoice(voices[(EchoMuseRuntime.state.value.callVoice.ordinal + 1) % voices.size])
+            }
         }
-        place(quietButton, 206, 12, 132, 50)
+        place(voiceButton, 180, 12, 158, 50)
         val orb = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             gradientType = GradientDrawable.RADIAL_GRADIENT
@@ -1040,7 +1045,7 @@ class MainActivity : Activity() {
             setOnClickListener {
                 userScrolledUp = false
                 visibility = View.GONE
-                captionScrollView.post { captionScrollView.fullScroll(View.FOCUS_DOWN) }
+                captionScrollView.post { scrollToLatest() }
             }
         }
         place(jumpLatestBtn, 772, 404, 160, 54)
@@ -1122,7 +1127,10 @@ class MainActivity : Activity() {
                 if (EchoMuseRuntime.state.value.videoCallEnabled != (index == 1)) EchoMuseRuntime.toggleVideoCallMode()
             }
         }
-        quietOption = modes.option("Muse の声を消す") { EchoMuseRuntime.toggleQuietCalls() }
+        voiceOptions = CallVoice.values().map { voice ->
+            modes.option(voiceName(voice)) { EchoMuseRuntime.setCallVoice(voice) }
+        }
+        (voiceOptions[0].layoutParams as LinearLayout.LayoutParams).marginStart = 48
         wakeSwitch = android.widget.Switch(context).apply {
             contentDescription = "Hey Muse の音声待受"
             thumbTintList = android.content.res.ColorStateList(
@@ -1233,7 +1241,7 @@ class MainActivity : Activity() {
             delay(15_000L)
             userScrolledUp = false
             jumpLatestBtn.visibility = View.GONE
-            captionScrollView.post { captionScrollView.fullScroll(View.FOCUS_DOWN) }
+            captionScrollView.post { scrollToLatest() }
         }
     }
 
@@ -1347,7 +1355,8 @@ class MainActivity : Activity() {
             else -> when {
                 blocked -> "上のボタンでマイクをON"
                 st.voiceNote == VoiceNoteState.RECORDING -> "取り消し"
-                st.quietCalls -> "声なしで話す"
+                st.callVoice == CallVoice.MUTED -> "声なしで話す"
+                st.callVoice == CallVoice.SILENT -> "サイレント"
                 else -> "タップして話す"
             }
         }
@@ -1431,15 +1440,22 @@ class MainActivity : Activity() {
     private fun workLabel(st: EchoMuseUiState): String =
         st.activity?.text?.ifEmpty { null } ?: if (st.browser?.finished == false) "検索しています" else if (st.workingHere) "作業しています" else "考えています"
 
+    private fun voiceName(voice: CallVoice) = when (voice) {
+        CallVoice.ON -> "声あり"
+        CallVoice.MUTED -> "声なし"
+        CallVoice.SILENT -> "サイレント"
+    }
+
     private fun renderCall(st: EchoMuseUiState) {
         callName.text = st.museName
-        if (quietButton.tag != st.quietCalls) {
-            quietButton.tag = st.quietCalls
-            quietButton.text = if (st.quietCalls) "声なし" else "声あり"
-            quietButton.contentDescription = if (st.quietCalls) "Muse の声を出す" else "Muse の声を消す"
-            quietButton.background = roundedBg(if (st.quietCalls) 0xFFFFD38A.toInt() else 0xFF2B3A6B.toInt(), 25f)
-            quietButton.setTextColor(if (st.quietCalls) ink else Color.WHITE)
-            quietButton.icon(if (st.quietCalls) R.drawable.ic_sound_off else R.drawable.ic_sound, 24, if (st.quietCalls) ink else Color.WHITE)
+        if (voiceButton.tag != st.callVoice) {
+            voiceButton.tag = st.callVoice
+            val on = st.callVoice == CallVoice.ON
+            voiceButton.text = voiceName(st.callVoice)
+            voiceButton.contentDescription = "Muse の答え方：${voiceName(st.callVoice)}"
+            voiceButton.background = roundedBg(if (on) 0xFF2B3A6B.toInt() else 0xFFFFD38A.toInt(), 25f)
+            voiceButton.setTextColor(if (on) Color.WHITE else ink)
+            voiceButton.icon(if (on) R.drawable.ic_sound else R.drawable.ic_sound_off, 24, if (on) Color.WHITE else ink)
         }
         val countdown = st.callPhase == CallPhase.LISTENING && st.hangupSeconds > 0 && !st.workingHere
         // The search panel takes its place.
@@ -1450,7 +1466,7 @@ class MainActivity : Activity() {
             CallPhase.WAKING_VM -> "起動しています（通常5〜15秒）"
             CallPhase.LISTENING -> if (st.workingHere) workLabel(st) else if (countdown) "あと${st.hangupSeconds}秒で終了　話すと続きます" else "聞いています"
             CallPhase.THINKING -> workLabel(st)
-            CallPhase.SPEAKING -> if (st.quietCalls) "${st.museName} が答えています" else "${st.museName} が話しています"
+            CallPhase.SPEAKING -> if (st.callVoice != CallVoice.ON) "${st.museName} が答えています" else "${st.museName} が話しています"
             CallPhase.IDLE -> ""
         }
         // Keep the surface attached while waiting for the first live frame.
@@ -1498,9 +1514,22 @@ class MainActivity : Activity() {
             showTalk(currentTalk, renderedCurrent, current, isPast = false)
             renderedPast = past
             renderedCurrent = current
-            if (!userScrolledUp) captionScrollView.post { captionScrollView.fullScroll(View.FOCUS_DOWN) }
+            if (!userScrolledUp) captionScrollView.post { scrollToLatest() }
         }
         bargeInBtn.visibility = if (st.callPhase == CallPhase.SPEAKING) View.VISIBLE else View.GONE
+    }
+
+    /** A long answer that came at once is read from its beginning. */
+    private fun scrollToLatest() {
+        val lastText = currentTalk.getChildAt(currentTalk.childCount - 1) as? TextView
+        val lastLine = (renderedCurrent?.lastOrNull() as? TalkRow.Text)?.lines?.last()
+        val layout = lastText?.layout
+        if (EchoMuseRuntime.state.value.callVoice != CallVoice.SILENT || layout == null || lastLine == null) {
+            captionScrollView.fullScroll(View.FOCUS_DOWN)
+            return
+        }
+        val start = (lastText.text.length - lastLine.text.length).coerceAtLeast(0)
+        captionScrollView.smoothScrollTo(0, currentTalk.top + lastText.top + layout.getLineTop(layout.getLineForOffset(start)))
     }
 
     /** While Muse speaks only the last text grows, so the other rows are left as they are. */
@@ -1648,7 +1677,7 @@ class MainActivity : Activity() {
         wakeSwitch.isChecked = st.wakeWordEnabled
         sensitivityButtons.forEach { (level, button) -> button.selectOption(level == st.wakeSensitivity) }
         modeButtons.forEachIndexed { i, button -> button.selectOption((i == 1) == st.videoCallEnabled) }
-        quietOption.selectOption(st.quietCalls)
+        voiceOptions.forEachIndexed { i, button -> button.selectOption(i == st.callVoice.ordinal) }
         tokenStatus.text = if (st.hasSdkToken) "登録済み" else "未登録"
         pairStatus.text = st.bleName + " ・ " + if (st.isPaired) st.linkStatusText else "未接続"
     }
