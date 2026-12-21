@@ -505,13 +505,16 @@ class MainActivity : Activity() {
         }
     }
 
-    /** The panel covers the half next to the avatar in a call, and leaves the call buttons free. */
+    /** In a call the panel covers the conversation, not Muse and the buttons. */
     private fun renderCard(card: DisplayCard?, stage: ScreenStage) {
         val visible = card != null && stage != ScreenStage.SETUP
         cardPanel.visibility = if (visible) View.VISIBLE else View.GONE
-        val height = if (stage == ScreenStage.CALL) 356 else 448
-        if (cardPanel.layoutParams.height != height) {
-            cardPanel.layoutParams = cardPanel.layoutParams.apply { this.height = height }
+        val x = if (stage == ScreenStage.CALL) 358 else 486
+        val at = cardPanel.layoutParams as FrameLayout.LayoutParams
+        if (at.leftMargin != x) {
+            at.leftMargin = x
+            at.width = 944 - x
+            cardPanel.layoutParams = at
         }
         if (card?.id == renderedCardId) return
         renderedCardId = card?.id
@@ -915,9 +918,10 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             icon(R.drawable.ic_wave, 34, mint)
         }
-        place(callName, 484, 28, 276, 54)
+        // Left: Muse as large as on the standby screen, and the buttons. Right: the conversation.
+        place(callName, 30, 18, 200, 44)
         callMode = label("", 18).apply { setTextColor(0xFFB4C1DF.toInt()); gravity = Gravity.END or Gravity.CENTER_VERTICAL }
-        place(callMode, 768, 28, 152, 54)
+        place(callMode, 230, 18, 108, 44)
         val orb = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             gradientType = GradientDrawable.RADIAL_GRADIENT
@@ -926,10 +930,10 @@ class MainActivity : Activity() {
             colors = intArrayOf(0xFFD3FFF7.toInt(), 0xFF47C9D6.toInt(), 0xFF6158C7.toInt(), 0xFFFFABAF.toInt())
         }
         val callBodyFrame = FrameLayout(context).apply {
-            outlineProvider = roundedOutline(210f)
+            outlineProvider = roundedOutline(154f)
             clipToOutline = true
         }
-        place(callBodyFrame, 30, 30, 420, 420)
+        place(callBodyFrame, 30, 70, 308, 308)
         callLiveVideoView = TextureView(context).apply {
             visibility = View.GONE
             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
@@ -961,21 +965,21 @@ class MainActivity : Activity() {
         }
         val videoBackdrop = View(context).apply { setBackgroundColor(Color.WHITE) }
         callBodyFrame.addView(videoBackdrop, MATCH_PARENT, MATCH_PARENT)
-        callBodyFrame.place(callLiveVideoView, 35, 35, 350, 350)
+        callBodyFrame.place(callLiveVideoView, 26, 26, 256, 256)
         callAvatarImage = ImageView(context).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
             setBackgroundColor(Color.WHITE)
         }
-        callBodyFrame.place(callAvatarImage, 19, 38, 382, 382)
+        callBodyFrame.place(callAvatarImage, 14, 28, 280, 280)
         callAvatarVideo = avatarVideo()
-        callBodyFrame.place(callAvatarVideo, 19, 38, 382, 382)
+        callBodyFrame.place(callAvatarVideo, 14, 28, 280, 280)
         stageVisualizer = StageVisualizerView(context).apply { background = orb }
         callBodyFrame.addView(stageVisualizer, MATCH_PARENT, MATCH_PARENT)
         callHeaderText = label("", 23, true).apply {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             setTextColor(mint)
         }
-        place(callHeaderText, 484, 88, 436, 58)
+        place(callHeaderText, 372, 16, 560, 48)
         captionScrollView = ScrollView(context).apply {
             setPadding(0, 6, 0, 6)
             isVerticalScrollBarEnabled = true
@@ -995,7 +999,7 @@ class MainActivity : Activity() {
             lines.addView(currentTalk, MATCH_PARENT, WRAP_CONTENT)
             addView(lines, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
-        place(captionScrollView, 484, 146, 436, 220)
+        place(captionScrollView, 372, 78, 560, 382)
         jumpLatestBtn = TextView(context).apply {
             text = "↓ 最新へ"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -1011,7 +1015,7 @@ class MainActivity : Activity() {
                 captionScrollView.post { captionScrollView.fullScroll(View.FOCUS_DOWN) }
             }
         }
-        place(jumpLatestBtn, 755, 308, 160, 54)
+        place(jumpLatestBtn, 772, 404, 160, 54)
         bargeInBtn = label("割り込む", 22, true).apply {
             setTextColor(ink)
             background = roundedBg(mint, 32f)
@@ -1019,7 +1023,7 @@ class MainActivity : Activity() {
                 if (EchoMuseRuntime.state.value.callPhase == CallPhase.SPEAKING) EchoMuseRuntime.bargeInCall()
             }
         }
-        place(bargeInBtn, 484, 382, 190, 64)
+        place(bargeInBtn, 30, 394, 148, 62)
         val hangup = label("終了", 23, true).apply {
             background = roundedBg(0xFFFA686D.toInt(), 32f)
             setTextColor(0xFF240D14.toInt())
@@ -1027,7 +1031,7 @@ class MainActivity : Activity() {
             setPadding(33, 0, 33, 0)
             setOnClickListener { EchoMuseRuntime.hangupCall() }
         }
-        place(hangup, 766, 382, 154, 64)
+        place(hangup, 190, 394, 148, 62)
     }
 
     private fun buildSetupLayout() = FrameLayout(this).apply {
@@ -1281,9 +1285,9 @@ class MainActivity : Activity() {
         val visible = task != null && stage != ScreenStage.SETUP
         browserPanel.visibility = if (visible) View.VISIBLE else View.GONE
         if (task == null || !visible) return
-        val (x, y, w) = if (stage == ScreenStage.CALL) Triple(30, 372, 420) else Triple(596, 8, 348)
+        val (x, y, w) = if (stage == ScreenStage.CALL) Triple(364, 12, 572) else Triple(596, 8, 348)
         (browserPanel.layoutParams as FrameLayout.LayoutParams).let {
-            if (it.leftMargin != x) browserPanel.layoutParams = FrameLayout.LayoutParams(w, BROWSER_HEIGHT).apply { leftMargin = x; topMargin = y }
+            if (it.leftMargin != x) browserPanel.layoutParams = FrameLayout.LayoutParams(w, if (stage == ScreenStage.CALL) 60 else BROWSER_HEIGHT).apply { leftMargin = x; topMargin = y }
         }
         browserSpinner.visibility = if (task.finished) View.GONE else View.VISIBLE
         browserOpen.visibility = if (task.screenshot != null) View.VISIBLE else View.GONE
@@ -1379,6 +1383,8 @@ class MainActivity : Activity() {
             else -> "映像通話"
         }
         val countdown = st.callPhase == CallPhase.LISTENING && st.hangupSeconds > 0 && !st.workingHere
+        // The search panel takes its place.
+        callHeaderText.visibility = if (st.browser != null) View.INVISIBLE else View.VISIBLE
         callHeaderText.setTextColor(if (countdown) 0xFFFFD38A.toInt() else mint)
         callHeaderText.text = when (st.callPhase) {
             CallPhase.CONNECTING -> "接続中"
@@ -1446,7 +1452,7 @@ class MainActivity : Activity() {
             when (row) {
                 is TalkRow.Link -> column.addSharedRow(row.entry)
                 is TalkRow.Text -> column.addView(TextView(this).apply {
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isPast) 19f else 24f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isPast) 21f else 26f)
                     setLineSpacing(dp(if (isPast) 4 else 6).toFloat(), if (isPast) 1.1f else 1.15f)
                     setTextColor(if (isPast) 0xFFA9B4D0.toInt() else Color.WHITE)
                     text = talkText(row.lines, times = isPast)
