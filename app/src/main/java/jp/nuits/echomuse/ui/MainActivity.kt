@@ -1328,12 +1328,12 @@ class MainActivity : Activity() {
         pagesView.scrollTo(0, 0)
     }
 
-    /** Beside the avatar, which works meanwhile. The page itself is shown only when asked for. */
+    /** Above the avatar, which works meanwhile. The page itself is shown only when asked for. */
     private fun renderBrowser(task: BrowserTask?, stage: ScreenStage) {
         val visible = task != null && stage != ScreenStage.SETUP
         browserPanel.visibility = if (visible) View.VISIBLE else View.GONE
         if (task == null || !visible) return
-        val (x, y, w) = if (stage == ScreenStage.CALL) Triple(364, 12, 572) else Triple(596, 8, 348)
+        val (x, y, w) = if (stage == ScreenStage.CALL) Triple(14, 66, 340) else Triple(596, 8, 348)
         (browserPanel.layoutParams as FrameLayout.LayoutParams).let {
             if (it.leftMargin != x) browserPanel.layoutParams = FrameLayout.LayoutParams(w, BROWSER_HEIGHT).apply { leftMargin = x; topMargin = y }
         }
@@ -1458,8 +1458,6 @@ class MainActivity : Activity() {
             voiceButton.icon(if (on) R.drawable.ic_sound else R.drawable.ic_sound_off, 24, if (on) Color.WHITE else ink)
         }
         val countdown = st.callPhase == CallPhase.LISTENING && st.hangupSeconds > 0 && !st.workingHere
-        // The search panel takes its place.
-        callHeaderText.visibility = if (st.browser != null) View.INVISIBLE else View.VISIBLE
         callHeaderText.setTextColor(if (countdown) 0xFFFFD38A.toInt() else mint)
         callHeaderText.text = when (st.callPhase) {
             CallPhase.CONNECTING -> "接続中"
