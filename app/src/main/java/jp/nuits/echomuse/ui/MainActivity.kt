@@ -1020,9 +1020,9 @@ class MainActivity : Activity() {
     private fun buildCallLayout() = FrameLayout(this).apply {
         visibility = View.GONE
         setBackgroundColor(0xFF11172E.toInt())
-        callName = label("", 24, true).apply {
+        callName = label("", 18, true).apply {
             gravity = Gravity.CENTER_VERTICAL
-            icon(R.drawable.ic_wave, 34, mint)
+            icon(R.drawable.ic_wave, 24, mint)
         }
         // Left: Muse as large as on the standby screen, and the buttons. Right: the conversation.
         place(callName, 30, 15, 144, 44)

@@ -2,23 +2,21 @@ package jp.nuits.echomuse.protocol
 
 /** One timer per call. Only the watchdog publishes countdown changes. */
 internal class CallSilenceTimer(private val onCountdown: (Int) -> Unit) {
-    /** The last five seconds are counted down, so there are always ten quiet ones before. */
-    private var timeoutMs = 15_000L
+    /** The last five seconds are counted down, after thirty quiet ones. */
+    private var timeoutMs = WAIT_MS
     private var sinceMs: Long? = null
     private var displayed = 0
 
     @Synchronized
     fun speech() {
-        timeoutMs = 15_000L
+        timeoutMs = WAIT_MS
         sinceMs = null
     }
 
     /** [toRead]: the answer was not heard but has to be read, which takes longer the longer it is. */
     @Synchronized
     fun reply(text: String, toRead: Boolean = false) {
-        val end = text.trimEnd { it.isWhitespace() || it in "。.!！…」』）”" }
-        timeoutMs = if (end.endsWith('?') || end.endsWith('？') || end.endsWith("ですか") ||
-            end.endsWith("ますか") || end.endsWith("しょうか")) 30_000L else 15_000L
+        timeoutMs = WAIT_MS
         if (toRead) timeoutMs += (text.length * 120L).coerceAtMost(60_000L)
         sinceMs = null
     }
@@ -37,5 +35,9 @@ internal class CallSilenceTimer(private val onCountdown: (Int) -> Unit) {
             onCountdown(seconds)
         }
         return remaining <= 0
+    }
+
+    private companion object {
+        const val WAIT_MS = 35_000L
     }
 }
