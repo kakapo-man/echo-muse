@@ -5,6 +5,7 @@ import org.json.JSONObject
 import java.net.URLEncoder
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 import java.util.Locale
 
 /** Where the forecast is for. [manual] places were chosen by the user and are never replaced by the IP lookup. */
@@ -34,7 +35,10 @@ data class WeatherPlace(
 
 data class HourForecast(val time: LocalDateTime, val temperature: Double, val rainPercent: Int, val code: Int)
 
-data class DayForecast(val date: LocalDate, val max: Double, val min: Double, val code: Int)
+data class DayForecast(
+    val date: LocalDate, val max: Double, val min: Double, val code: Int,
+    val sunrise: LocalTime? = null, val sunset: LocalTime? = null,
+)
 
 data class Forecast(val hours: List<HourForecast>, val days: List<DayForecast>) {
     /** The current hour and the following ones, across midnight. */
@@ -63,7 +67,7 @@ object WeatherSources {
     fun forecastUrl(place: WeatherPlace): String =
         "https://api.open-meteo.com/v1/forecast?" + coordinates(place, "latitude", "longitude") +
             "&hourly=temperature_2m,precipitation_probability,weather_code" +
-            "&daily=weather_code,temperature_2m_max,temperature_2m_min" +
+            "&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset" +
             "&timezone=Asia%2FTokyo&forecast_days=3&past_days=1"
 
     fun geocodeUrl(name: String): String =
@@ -129,12 +133,16 @@ object WeatherSources {
             DayForecast(
                 LocalDate.parse(d.getJSONArray("time").getString(i)), max, min,
                 d.getJSONArray("weather_code").optInt(i, -1),
+                clockTime(d.optJSONArray("sunrise"), i), clockTime(d.optJSONArray("sunset"), i),
             )
         }
         return Forecast(hours, days)
     }
 
     private fun JSONArray.indices() = 0 until length()
+
+    private fun clockTime(times: JSONArray?, i: Int): LocalTime? =
+        times?.optString(i)?.takeIf { it.length == 16 }?.let { LocalDateTime.parse(it).toLocalTime() }
 
     /** WMO weather code to a short Japanese word. */
     enum class Sky { CLEAR, PARTLY, CLOUDY, RAIN, SNOW, THUNDER }

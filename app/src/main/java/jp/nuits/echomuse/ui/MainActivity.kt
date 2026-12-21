@@ -33,7 +33,9 @@ import jp.nuits.echomuse.protocol.SharedEntry
 import jp.nuits.echomuse.protocol.TalkLog
 import jp.nuits.echomuse.protocol.TalkLine
 import jp.nuits.echomuse.protocol.ChatMessage
+import android.text.SpannableString
 import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
 import android.text.Spanned
 import android.text.SpannableStringBuilder
 import android.os.Build
@@ -88,6 +90,8 @@ import jp.nuits.echomuse.service.VoiceNoteState
 import jp.nuits.echomuse.skills.AppSkillExecutor
 import jp.nuits.echomuse.skills.DisplayCard
 import jp.nuits.echomuse.wakeword.WakeSensitivity
+import jp.nuits.echomuse.weather.Almanac
+import java.time.Instant
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -280,6 +284,7 @@ class MainActivity : Activity() {
     private val nowPlaying by lazy { NowPlayingSource(this, ::renderNowPlaying) }
     private lateinit var linkStatusView: TextView
     private lateinit var messageView: TextView
+    private lateinit var messageScroll: ScrollView
     private lateinit var imagePanel: FrameLayout
     private lateinit var documentPanel: FrameLayout
     private lateinit var documentView: DocumentView
@@ -315,6 +320,7 @@ class MainActivity : Activity() {
     private lateinit var noteButton: TextView
     private lateinit var walk: StandbyMotion
     private lateinit var clockTextView: TextView
+    private lateinit var almanacView: TextView
     private lateinit var dateTextView: TextView
     private lateinit var pinnedNoticeView: TextView
     private lateinit var standbyNightBtn: TextView
@@ -375,6 +381,8 @@ class MainActivity : Activity() {
 
     companion object {
         private val TIME_FMT = DateTimeFormatter.ofPattern("HH:mm")
+        private val SECONDS_FMT = DateTimeFormatter.ofPattern(" ss")
+        private val SUN_FMT = DateTimeFormatter.ofPattern("H:mm")
         private val DATE_FMT = DateTimeFormatter.ofPattern("yy/MM/dd(E)", Locale.JAPANESE)
         private const val REQ_PERMISSIONS = 2001
         private const val STRETCH_MS = 4_900L // the waking clip once
@@ -412,7 +420,8 @@ class MainActivity : Activity() {
                 if (resumed && standbyContainer.isShown && SystemClock.uptimeMillis() >= minOf(nextStretch, idleActUntil)) {
                     renderState(EchoMuseRuntime.state.value)
                 }
-                delay(1000L)
+                // On the second, so that none is skipped.
+                delay(1005L - System.currentTimeMillis() % 1000L)
             }
         }
     }
@@ -501,21 +510,32 @@ class MainActivity : Activity() {
         messageBadge.visibility = if (st.unreadMessages > 0) View.VISIBLE else View.GONE
         messageBadge.text = st.unreadMessages.toString()
         messageBadge.contentDescription = "新着${st.unreadMessages}件"
-        val message = MessageLog.chat(st.chatMessages, st.talk).firstOrNull()
+        val messages = MessageLog.chat(st.chatMessages, st.talk).take(20)
+        val message = messages.firstOrNull()
         val note = st.voiceNote
-        val text = when {
+        val status = when {
             st.approvalPending -> "許可待ちがあります。スマホの Muse アプリで確認してください"
             note == VoiceNoteState.RECORDING -> "● 聞いています\n話し終わると送ります"
             note == VoiceNoteState.SENDING -> "送っています…"
             note == VoiceNoteState.WAITING && message?.fromUser != true -> "送りました。返事を待っています…"
             note == VoiceNoteState.NOTHING_HEARD -> "声が聞こえませんでした"
             note == VoiceNoteState.FAILED -> "送れませんでした。もう一度お願いします"
-            message != null -> (if (message.fromUser) "あなた  " else "") + message.timeLabel() + "  " + message.text.replace(Regex("\\s+"), " ")
-            else -> "${st.museName} との会話がここに残ります"
+            message == null -> "${st.museName} との会話がここに残ります"
+            else -> ""
         }
-        if (messageView.text.toString() == text) return
+        // The newest first; scrolling down goes back in time.
+        val text = SpannableStringBuilder(status)
+        if (!st.approvalPending) messages.forEachIndexed { i, m ->
+            if (text.isNotEmpty()) text.append("\n")
+            val start = text.length
+            text.append(if (m.fromUser) "あなた  " else "").append(m.timeLabel()).append("  ").append(m.text.replace(Regex("\\s+"), " "))
+            val color = if (m.fromUser) mint else if (i == 0) Color.WHITE else 0xFFB4C1DF.toInt()
+            text.setSpan(ForegroundColorSpan(color), start, text.length, 0)
+        }
+        if (messageView.text.toString() == text.toString()) return
         messageView.text = text
-        messageView.background = roundedBg(if (st.approvalPending) 0xFFFFD38A.toInt() else 0xFF1B2447.toInt(), 20f)
+        messageScroll.scrollTo(0, 0)
+        messageScroll.background = roundedBg(if (st.approvalPending) 0xFFFFD38A.toInt() else 0xFF1B2447.toInt(), 20f)
         messageView.setTextColor(
             if (st.approvalPending) ink else if (message == null) 0xFFB4C1DF.toInt() else Color.WHITE,
         )
@@ -917,35 +937,42 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             dateTextView = label("", 26, true).apply { icon(R.drawable.ic_wave, 32, mint) }
             addView(dateTextView)
-            micState = label("マイクOFF", 17, true).apply {
+            micState = label("OFF", 17, true).apply {
                 setPadding(12, 0, 0, 0)
                 setTextColor(0xFFFF949A.toInt())
                 icon(R.drawable.ic_muted, 25, 0xFFFF949A.toInt())
                 visibility = View.GONE
             }
+            almanacView = label("", 16).apply {
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                setPadding(14, 0, 0, 0)
+                setTextColor(0xFFDCE4F7.toInt())
+                maxLines = 2
+            }
+            addView(almanacView)
             addView(micState)
         }
-        panel.place(brand, 14, 8, 344, 54)
+        panel.place(brand, 14, 8, 414, 54)
         standbyNightBtn = roundButton(R.drawable.ic_moon, "夜間モード") { EchoMuseRuntime.toggleNightDim() }
-        panel.place(standbyNightBtn, 364, 8, 54, 54)
+        panel.place(standbyNightBtn, 430, 8, 54, 54)
         val gear = roundButton(R.drawable.ic_gear, "設定") {
             walk.stop()
             renderSettings(EchoMuseRuntime.state.value)
             settingsOverlay.visibility = View.VISIBLE
         }
-        panel.place(gear, 424, 8, 54, 54)
+        panel.place(gear, 490, 8, 54, 54)
         val clock = FrameLayout(context).apply {
             clockTextView = label("", 128).apply {
                 typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
                 letterSpacing = -0.04f
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
             }
-            place(clockTextView, 0, -14, 340, 156)
+            place(clockTextView, 0, -14, 400, 156)
             linkStatusView = label("", 16).apply {
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
                 maxLines = 3
             }
-            place(linkStatusView, 346, 28, 200, 64)
+            place(linkStatusView, 372, 28, 174, 64)
             weatherView = WeatherView(context).apply {
                 visibility = View.GONE
                 setOnClickListener { openWeather() }
@@ -968,10 +995,10 @@ class MainActivity : Activity() {
         clock.pivotX = 172f
         val portrait = FrameLayout(context)
         panel.place(portrait, 604, 10, 328, 458)
-        val halo = View(context).apply { background = roundedBg(0x17FFFFFF, 164f) }
-        portrait.place(halo, 0, 0, 328, 328)
-        val rim = View(context).apply { background = roundedBg(0x75FFFFFF, 157f) }
-        portrait.place(rim, 7, 7, 314, 314)
+        val halo = View(context).apply { background = roundedBg(0x17FFFFFF, 112f) }
+        portrait.place(halo, 52, 0, 224, 224)
+        val rim = View(context).apply { background = roundedBg(0x75FFFFFF, 107f) }
+        portrait.place(rim, 57, 5, 214, 214)
         standbyPrimaryCard = object : FrameLayout(context) {
             override fun dispatchTouchEvent(event: MotionEvent): Boolean {
                 if (event.actionMasked == MotionEvent.ACTION_DOWN &&
@@ -979,16 +1006,16 @@ class MainActivity : Activity() {
                 return super.dispatchTouchEvent(event)
             }
         }.apply {
-            background = roundedBg(Color.WHITE, 154f)
-            outlineProvider = roundedOutline(154f)
+            background = roundedBg(Color.WHITE, 105f)
+            outlineProvider = roundedOutline(105f)
             clipToOutline = true
             contentDescription = "Muse と話す"
         }
-        portrait.place(standbyPrimaryCard, 10, 10, 308, 308)
+        portrait.place(standbyPrimaryCard, 59, 7, 210, 210)
         standbyAvatarImage = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
-        standbyPrimaryCard.place(standbyAvatarImage, 14, 14, 280, 280)
+        standbyPrimaryCard.place(standbyAvatarImage, 9, 9, 192, 192)
         standbyAvatarVideo = avatarVideo()
-        standbyPrimaryCard.place(standbyAvatarVideo, 14, 14, 280, 280)
+        standbyPrimaryCard.place(standbyAvatarVideo, 9, 9, 192, 192)
         idleActView = IdleActView(context) { angle, lift ->
             standbyAvatarVideo.rotation = angle
             standbyAvatarVideo.translationY = -lift
@@ -1008,26 +1035,32 @@ class MainActivity : Activity() {
                 else standbyPrimaryCard.performClick()
             }
         }
-        portrait.place(talk, 0, 286, 206, 52)
+        portrait.place(talk, 0, 186, 206, 52)
         noteButton = label("", 19, true).apply { setOnClickListener { EchoMuseRuntime.toggleVoiceNote() } }
-        portrait.place(noteButton, 214, 286, 114, 52)
-        messageView = label("", 21).apply {
+        portrait.place(noteButton, 214, 186, 114, 52)
+        messageView = label("", 20).apply {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            setPadding(18, 6, 18, 6)
-            maxLines = 3
-            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(16, 6, 16, 6)
             setLineSpacing(3f, 1f)
             setOnClickListener {
                 if (EchoMuseRuntime.state.value.voiceNote == VoiceNoteState.RECORDING) EchoMuseRuntime.cancelVoiceNote()
                 else EchoMuseRuntime.openChatMessages()
             }
         }
-        portrait.place(messageView, 0, 350, 328, 108)
+        messageScroll = ScrollView(context).apply {
+            isFillViewport = true
+            isVerticalFadingEdgeEnabled = true
+            setFadingEdgeLength(28)
+            outlineProvider = roundedOutline(20f)
+            clipToOutline = true
+            addView(messageView, MATCH_PARENT, WRAP_CONTENT)
+        }
+        portrait.place(messageScroll, 0, 248, 328, 210)
         messageBadge = label("", 15, true).apply {
             background = roundedBg(0xFFE5484D.toInt(), 12f)
             visibility = View.GONE
         }
-        portrait.place(messageBadge, 304, 340, 28, 24)
+        portrait.place(messageBadge, 304, 238, 28, 24)
         walk = StandbyMotion(panel, lake, shade, portrait, clock, listOf(gear, standbyNightBtn, brand))
     }
 
@@ -1323,14 +1356,21 @@ class MainActivity : Activity() {
     private fun updateClockText() {
         if (!::clockTextView.isInitialized) return
         val now = LocalDateTime.now()
-        val timeText = TIME_FMT.format(now)
+        val timeText = TIME_FMT.format(now) + SECONDS_FMT.format(now)
         val dateText = DATE_FMT.format(now)
         if (clockTextView.text.toString() != timeText) {
-            clockTextView.text = timeText
+            clockTextView.text = SpannableString(timeText).apply {
+                setSpan(RelativeSizeSpan(.33f), 5, length, 0)
+            }
         }
         if (dateTextView.text.toString() != dateText) {
             dateTextView.text = dateText
         }
+        val age = Almanac.moonAge(Instant.now())
+        val today = EchoMuseRuntime.state.value.weather?.forecast?.day(now.toLocalDate())
+        val sun = if (today?.sunrise == null || today.sunset == null) "" else "\n🌅${SUN_FMT.format(today.sunrise)}  🌇${SUN_FMT.format(today.sunset)}"
+        val almanac = "${Almanac.rokuyo(now.toLocalDate())}  ${Almanac.moonPicture(age)}${String.format(Locale.ROOT, "%.1f", age)}日$sun"
+        if (almanacView.text.toString() != almanac) almanacView.text = almanac
     }
 
     private fun scheduleAutoScrollResume() {

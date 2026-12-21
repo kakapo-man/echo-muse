@@ -79,7 +79,9 @@ Google のアプリは入れない方針: この ROM には Google Play 開発�
 
 待機中のしぐさ（`ui/IdleActView.kt`, `MainActivity.standbyClip`）: 2〜5分ごとに、伸び・寝る（90秒）・おやつ（18秒）・体操（15秒）のどれか。夜間モード中と0〜5時は寝る（30分ずつ）。Muse から届く動画に寝る・食べるはないので、寝るのは `waking` の最初の1コマ（目を閉じている）を横にして布団を描き、食べるのは `idle` に絵文字を重ね、体操は `waking` を揺らしている。試す: `adb shell am broadcast -n jp.nuits.echomuse/.service.AdminCommandReceiver -a jp.nuits.echomuse.ACTION_PREVIEW_UI --es mode sleep`（`eat`、`exercise`、戻すのは `reset`）。
 
-待機画面の左の列（`spreadColumn`）: 上の余白にロゴと日付（`26/12/21(月)`）、その下に時計・天気・音楽またはメモ。音楽もメモもない時は時計と天気を少し下げて上下の釣り合いを取る。
+待機画面の左の列（`spreadColumn`）: 上の余白にロゴと日付（`26/12/21(月)`）、その右に小さく2段で六曜・月齢と、日の出・日の入り。その下に時計（秒つき）・天気・音楽またはメモ。音楽もメモもない時は時計と天気を少し下げて上下の釣り合いを取る。
+六曜と月齢（`weather/Almanac.kt`）は Echo の中で計算する（2025〜2032年の98か月を ICU の韓国暦〔同じ時間帯〕と照合するテストあり）。日の出・日の入りは Open-Meteo の `daily=sunrise,sunset`。
+待機画面の右の列: Muse（直径224）とチャット欄（328x210）でほぼ半々（ユーザーの希望）。チャット欄は新しい順に20件で、指でスクロールでき、押すと一覧が開く。
 
 通話画面の会話（`protocol/TalkLog.kt`, `MainActivity.renderCall`）: この Echo で話した会話を最大60件、灰色の小さい字で載せる（あなたの言葉は緑）。出した画像（見本つき）・音声・YouTube も同じ流れの中に並び、押すと開く（YouTube は音を拾うので通話を切ってから）。見本は `cache/thumbs/`。元は `/chat/history` と `/chat/subscribe` で、`chat_context.device_id` がこの Echo のものだけ（スマホの会話は出さない）。今の通話の Muse の言葉は字幕（`callLines`）から出す。通話が終わって2秒後に履歴を読み直して埋める。画面に触ると、通話が自動で切れるまでの時間が延びる。ログは `talk line, user=…`。
 
@@ -121,7 +123,7 @@ YouTube の再生（`skills/NewPipePlayer.kt`、2026-12-21 に実機で確認）
 - Bluetooth は修正パッチなしで正常（BLE 機能の宣言あり・クラッシュ0回）。v0.6 には修正が入っているらしい。
 - 純正時代の小さなパーティションの控え: `downloads/echo-backup-20261220/`（kb, dkb, MISC, boot-stock, p10, persist, metadata, boot0, boot1）。
 
-- 動画の再生中に本体ごと再起動した（2026-12-21 18:18、kernel panic）。メモリ不足ではない。画面の部品のエラー（M4U translation fault、DISP_OVL1）→ 大量の記録の書き出しで約1秒詰まる → マイクの SPI 転送が時間切れ → `mtk_spi_interrupt` の NULL 参照で停止。最初のエラーの原因は不明。調べ方: `adb root` して `/sys/fs/pstore/console-ramoops`。対策の候補: NewPipe の既定の解像度を 720p60 から 480p へ（ユーザーに依頼中）、起動時に `/proc/sys/kernel/printk` を下げて書き出しを減らす（未実施・ユーザーの返事待ち）。
+- 動画の再生中に本体ごと再起動した（2026-12-21 18:18、kernel panic）。メモリ不足ではない。画面の部品のエラー（M4U translation fault、DISP_OVL1）→ 大量の記録の書き出しで約1秒詰まる → マイクの SPI 転送が時間切れ → `mtk_spi_interrupt` の NULL 参照で停止。最初のエラーの原因は不明。調べ方: `adb root` して `/sys/fs/pstore/console-ramoops`。対策の候補（NewPipe の既定の解像度を 480p へ、起動時に `/proc/sys/kernel/printk` を下げる）は、ユーザーが「やらない」と決めた。
 
 ## リポジトリ
 - 場所: `~/ghq/github.com/kakapo-man/echo-muse`
