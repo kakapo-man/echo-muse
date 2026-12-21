@@ -33,7 +33,39 @@ internal class PictureView(context: Context, private val onZoom: (enlarged: Bool
         if (samePlace) invalidate() else reset()
     }
 
-    private fun whole(b: Bitmap) = minOf(width.toFloat() / b.width, height.toFloat() / b.height)
+    /** The width on screen below which it does not shrink; 0: until all of it is visible. */
+    var leastWidth = 0f
+
+    /** Puts the picture at a place, [shownWidth] pixels wide on screen. */
+    fun lookAt(shownWidth: Float, x: Float, y: Float) {
+        val b = bitmap ?: return
+        scroller.forceFinished(true)
+        scale = (shownWidth / b.width).coerceIn(whole(b), most(b))
+        left = x
+        top = y
+        settle()
+    }
+
+    /** Moves up or down by most of the screen. False at the end of the picture. */
+    fun page(forward: Boolean): Boolean {
+        val b = bitmap ?: return false
+        val lowest = minOf(0f, height - b.height * scale)
+        val to = (top + if (forward) -height * .8f else height * .8f).coerceIn(lowest, 0f)
+        if (kotlin.math.abs(to - top) < 8f || lowest == 0f) return false
+        scroller.forceFinished(true)
+        scroller.startScroll(left.toInt(), top.toInt(), 0, (to - top).toInt(), 300)
+        postInvalidateOnAnimation()
+        return true
+    }
+
+    val isEnlarged get() = bitmap?.let(::enlarged) ?: false
+    val shownWidth get() = (bitmap?.width ?: 0) * scale
+    val shownLeft get() = left
+    val shownTop get() = top
+
+    private fun whole(b: Bitmap) =
+        if (leastWidth > 0) leastWidth / b.width else minOf(width.toFloat() / b.width, height.toFloat() / b.height)
+    private fun most(b: Bitmap) = maxOf(wide(b), whole(b)) * 4f
     private fun wide(b: Bitmap) = width.toFloat() / b.width
 
     private fun reset() {
@@ -58,7 +90,7 @@ internal class PictureView(context: Context, private val onZoom: (enlarged: Bool
 
     private fun zoom(to: Float, x: Float, y: Float) {
         val b = bitmap ?: return
-        val next = to.coerceIn(whole(b), maxOf(wide(b), whole(b)) * 4f)
+        val next = to.coerceIn(whole(b), most(b))
         left = x - (x - left) * next / scale
         top = y - (y - top) * next / scale
         scale = next

@@ -74,6 +74,8 @@ Muse が今していること（`MainActivity.doing` / `renderDoing`）: 検索�
 作業中の通話（`EchoMuseUiState.workingHere`）: この Echo から頼んだ検索や `agent.status` の作業が続く間は、紫の枠と作業中の動きのままにし（表示は「検索中／作業中　話しかけてもOK」）、無言による自動終了も数えない（通話全体の上限5分は変わらない）。`hatch.voice.turn_settled` の `async_handoffs_pending` は返事待ちの意味もあるので使わない。ログは `activity …` と `browser task …`。`kind=file` は下の「資料」。
 
 資料（`ui/DocumentView.kt`, `protocol/OfficeReader.kt`, `EchoMuseService.openDocument`）: Muse が作ったファイルを Echo で確認・印刷する。PDF は全ページ（見えているページだけ描く）。xlsx・docx・csv・txt・md は Echo が中身を読んで簡単な HTML にする（見た目は完全には同じにならない。グラフは出ない）。計算結果が保存されていない式は式のまま出し、「PDF」ボタンで Muse に頼める。pptx などは「PDF にして見る」のカードを出し、押すとユーザーの発言として Muse のチャットに頼む（本物のスライド6ページで約10秒）。`document.show` の3秒後に同じファイルが `delta.presentation` でも届くので、60秒以内の同じ場所は開き直さない。
+資料の拡大: 「拡大／全体」ボタン・2本指・2回押し。PDF は、そのページだけを細かく描き直して `PictureView` で重ねる（`DocumentView.beginCloseUp`）。▲▼は残りの部分 → 次のページの順に進む。HTML（Excel・Word）は WebView の拡大で、ボタンの時は左上を保つ。
+実機で画面を触る試験の前に、`dumpsys power` の `mLastUserActivityTime` で、しばらく触られていないことを確かめる（ユーザーの操作と重なった）。2本指の試験は、`InputManager.injectInputEvent` を呼ぶ小さな dex を root の `app_process` で動かす。
 印刷: Android 標準の印刷画面を開く（`com.android.bips`＝標準の印刷サービス。同じ Wi-Fi のプリンターが対象）。印刷画面が開くところまで確認済み。実際のプリンターでは未確認（2026-12-21）。
 Google のアプリは入れない方針: この ROM には Google Play 開発者サービスがなくログインできない見込みで、メモリも足りない。Google ドライブは Muse 側でつなぎ、Muse に取ってきてもらう。
 

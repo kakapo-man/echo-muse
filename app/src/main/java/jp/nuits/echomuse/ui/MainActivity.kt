@@ -289,6 +289,7 @@ class MainActivity : Activity() {
     private lateinit var documentPanel: FrameLayout
     private lateinit var documentView: DocumentView
     private lateinit var documentPage: TextView
+    private lateinit var documentZoom: TextView
     private lateinit var documentPdf: View
     private var renderedImage: ShownImage? = null
     private lateinit var browserPanel: LinearLayout
@@ -433,24 +434,28 @@ class MainActivity : Activity() {
         isClickable = true
         setBackgroundColor(0xFF11172E.toInt())
         documentPage = label("", 18).apply { setTextColor(0xFFB4C1DF.toInt()) }
-        documentView = DocumentView(context) { page ->
+        documentView = DocumentView(context, onPage = { page ->
             EchoMuseRuntime.state.value.image?.document?.let { if (it.html == null) documentPage.text = "${page + 1} / ${it.pages}" }
-        }
+        }, onZoom = { enlarged ->
+            val name = if (enlarged) "全体" else "拡大"
+            if (documentZoom.text.toString() != name) documentZoom.text = name
+        })
         place(documentView, 0, 0, 852, 480)
         place(roundButton(R.drawable.ic_close, "閉じる") {
             EchoMuseRuntime.state.value.image?.let { EchoMuseRuntime.closeImage(it.id) }
         }, 879, 14, 54, 54)
-        fun button(name: String, y: Int, height: Int, action: () -> Unit): View = label(name, 20, true).apply {
+        fun button(name: String, y: Int, height: Int, action: () -> Unit) = label(name, 20, true).apply {
             background = roundedBg(0xFF2B3A6B.toInt(), 22f)
             setOnClickListener { action() }
         }.also { place(it, 862, y, 88, height) }
-        button("▲", 100, 72) { documentView.turn(forward = false) }
-        place(documentPage, 856, 176, 100, 36)
-        button("▼", 216, 72) { documentView.turn(forward = true) }
-        button("印刷", 396, 66) {
+        button("▲", 80, 58) { documentView.turn(forward = false) }
+        place(documentPage, 856, 140, 100, 30)
+        button("▼", 172, 58) { documentView.turn(forward = true) }
+        documentZoom = button("拡大", 246, 60) { documentView.toggleZoom() }
+        button("印刷", 398, 60) {
             documentView.print()
         }
-        documentPdf = button("PDF", 312, 60) { EchoMuseRuntime.state.value.image?.document?.let { EchoMuseRuntime.requestPdf(it) } }
+        documentPdf = button("PDF", 322, 60) { EchoMuseRuntime.state.value.image?.document?.let { EchoMuseRuntime.requestPdf(it) } }
     }
 
     /** A row under the weather chart while music plays. */
