@@ -65,6 +65,10 @@ object EarconPlayer {
         )
     }
 
+    /** Silences the chimes of a call without Muse's voice. */
+    @Volatile
+    var quiet = false
+
     fun playWakeChime() = playPcmAsync(wakeChimePcm)
     fun playReadyChime() = playPcmAsync(readyChimePcm)
     fun playEndChime() = playPcmAsync(endChimePcm)
@@ -109,6 +113,7 @@ object EarconPlayer {
     }
 
     private fun playPcmAsync(pcm: ByteArray) {
+        if (quiet) return
         executor.execute {
             var track: AudioTrack? = null
             try {
@@ -196,6 +201,11 @@ class AndroidPcm24kTrack : VoicePcmSink {
         }
         lastHeadUnsigned = raw
         return headWrapOffset + raw
+    }
+
+    /** Plays on at the same pace without a sound, so the captions keep their timing. */
+    fun setQuiet(quiet: Boolean) {
+        if (!released.get()) try { track.setVolume(if (quiet) 0f else 1f) } catch (_: IllegalStateException) {}
     }
 
     override val queuedBytes: Int

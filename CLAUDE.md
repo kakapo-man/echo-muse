@@ -53,6 +53,8 @@ Muse からのメッセージ（`protocol/ChatFeed.kt`, `ChatInbox.kt`）: `/cha
 
 待機画面の「声で送る」（`audio/VoiceNote.kt`, `protocol/ChatSend.kt`, `EchoMuseService.toggleVoiceNote`）: 通話を始めずに頼む。押して話し、約2秒黙るか「今すぐ送る」で（録音中は左のボタンが「取り消し」になる）、録音（最大30秒）を `POST /chat/stream` に音声メモとして送る。文字起こしは Muse 側（SDK によると `/api/voice/dictation` は今は動いていない）。返事は文字だけで、声は出ない。返事のイベントには機器名が付かず、`ChatInbox` では「Muse からのメッセージ」として届く（2026-12-21 に実機で確認）。チャット欄と一覧には、Muse からのメッセージと、この Echo での会話の両方を並べる（`MessageLog.chat`）。会話は `files/talk-lines.json` に60件まで残し、ペアリング解除で消す。マイクを使わない試験: 24kHz の WAV を `files/voice-note-test.wav` に置き、上の ACTION_RUN_SKILL で name=`chat.voice_file`（本物の Muse に送られる）。
 
+声なしの通話（`EchoMuseUiState.quietCalls`, `toggleQuietCalls`）: 通話画面の左上「声あり / 声なし」か、設定の「Muse の声を消す」で切り替え、次の通話でも続く。音量だけを0にして流し続けるので、字幕の進み方は変わらない。通話の合図音も鳴らさない。`sound.play` と音楽は消さない。待機画面のボタンは「声なしで話す」になる。
+
 検索中の表示（`EchoMuseService.followBrowser`, `MainActivity.renderBrowser`）: Muse が自分のパソコンのブラウザを使うと、`delta.presentation` の `kind=browser_task`（SDK の説明にはない。2026-12-21 に実機で確認）が同じ id のまま何度も届く。`version` は変わらないので、新しいかどうかは `updated_at_ms` で見る。「検索中・何手目・ページ名」だけを出し、「見る」を押した時だけ `latest_screenshot.url`（`sandbox://` を取れば `/fs/raw` で読める JPEG）を全画面にする（ユーザーの希望）。機器名が入っていないので、直前のユーザーの発言がこの Echo からの時だけ出す。6秒新しい知らせがなければ履歴から読み直す。
 作業中の通話（`EchoMuseUiState.workingHere`）: この Echo から頼んだ検索や `agent.status` の作業が続く間は、話し終わっても紫の枠と作業中の動きのままにし、無言による自動終了も数えない（通話全体の上限5分は変わらない）。`hatch.voice.turn_settled` の `async_handoffs_pending` は返事待ちの意味もあるので使わない。ログは `activity …` と `browser task …`。`kind=file` の PDF は先頭5ページを縦に並べて全画面で読める。
 

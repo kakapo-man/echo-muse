@@ -188,6 +188,8 @@ data class EchoMuseUiState(
     val weather: WeatherReport? = null,
     val nightDimEnabled: Boolean = false,
     val videoCallEnabled: Boolean = false,
+    /** Calls without Muse's voice: its words are only shown. */
+    val quietCalls: Boolean = false,
     val avatarAssets: AvatarAssets = AvatarAssets(),
     val liveVideoActive: Boolean = false,
     val liveVideoWidth: Int = 0,
@@ -353,7 +355,9 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 sharedLog = SharedLog(File(ctx.filesDir, "shared-items.json"))
                 weatherRepository = WeatherRepository(File(ctx.filesDir, "weather-place.json"))
                 val videoCall = uiPrefs(ctx).getBoolean(PREF_VIDEO_CALL, false)
-                _state.update { it.copy(videoCallEnabled = videoCall) }
+                val quiet = uiPrefs(ctx).getBoolean(PREF_QUIET_CALLS, false)
+                EarconPlayer.quiet = quiet
+                _state.update { it.copy(videoCallEnabled = videoCall, quietCalls = quiet) }
             }
         }
         refreshStateFromDisk()
@@ -389,6 +393,17 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         appContext?.let { uiPrefs(it).edit().putBoolean(PREF_VIDEO_CALL, enabled).apply() }
     }
 
+    /** Works at once, also while Muse speaks, and stays for later calls. */
+    fun toggleQuietCalls() {
+        val quiet = _state.updateAndGet { it.copy(quietCalls = !it.quietCalls) }.quietCalls
+        EarconPlayer.quiet = quiet
+        synchronized(callLock) { activeCallTrack?.setQuiet(quiet) }
+        keepCallOpen()
+        appContext?.let { uiPrefs(it).edit().putBoolean(PREF_QUIET_CALLS, quiet).apply() }
+        Log.i(TAG, "quiet calls: $quiet")
+    }
+
+    private const val PREF_QUIET_CALLS = "quiet_calls"
     private const val PREF_VIDEO_CALL = "video_call"
     private const val PREF_CHAT_READ_AT = "chat_read_at"
     private fun uiPrefs(ctx: Context) = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE)
@@ -1646,6 +1661,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     }
                     track = createdTrack
                     activeCallTrack = createdTrack
+                    createdTrack.setQuiet(_state.value.quietCalls)
                 }
 
                 val pcmSource = object : VoicePcmSource {
