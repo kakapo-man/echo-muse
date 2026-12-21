@@ -793,7 +793,7 @@ class MainActivity : Activity() {
         rootFrame.addView(callContainer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         rootFrame.addView(setupContainer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         browserPanel = LinearLayout(this).apply {
-            background = roundedBg(0xF21B2447.toInt(), 24f)
+            background = roundedBg(0xF21B2447.toInt(), 8f)
             gravity = Gravity.CENTER_VERTICAL
             setPadding(16, 0, 12, 0)
             visibility = View.GONE
@@ -806,7 +806,7 @@ class MainActivity : Activity() {
             }
             addView(browserText, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             browserOpen = label("見る", 18, true).apply {
-                background = roundedBg(0xFF39415F.toInt(), 24f)
+                background = roundedBg(0xFF2B3A6B.toInt(), 24f)
                 contentDescription = "Muse が見ているページを見る"
                 setOnClickListener { EchoMuseRuntime.enlargeBrowser() }
             }
@@ -1027,6 +1027,7 @@ class MainActivity : Activity() {
         // Left: Muse as large as on the standby screen, and the buttons. Right: the conversation.
         place(callName, 30, 15, 144, 44)
         voiceButton = label("", 18, true).apply {
+            background = roundedBg(0xFF2B3A6B.toInt(), 25f)
             setPadding(12, 0, 12, 0)
             isSingleLine = true
             setOnClickListener {
@@ -1111,8 +1112,8 @@ class MainActivity : Activity() {
         }
         place(captionScrollView, 372, 78, 560, 382)
         callApproval = label("許可待ち　スマホの Muse アプリで確認してください", 19, true).apply {
-            background = roundedBg(0xFFFFD38A.toInt(), 20f)
-            setTextColor(ink)
+            background = roundedBg(0x24FFD38A, 8f)
+            setTextColor(AMBER)
             visibility = View.GONE
         }
         place(callApproval, 372, 68, 560, 48)
@@ -1120,10 +1121,10 @@ class MainActivity : Activity() {
             text = "↓ 最新へ"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(0xFF0B0E14.toInt())
+            setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
             setPadding(dp(14), dp(8), dp(14), dp(8))
-            background = roundedBg(0xFF38BDF8.toInt(), dp(20).toFloat())
+            background = roundedBg(0xFF2B3A6B.toInt(), 27f)
             visibility = View.GONE
             setOnClickListener {
                 userScrolledUp = false
@@ -1600,9 +1601,7 @@ class MainActivity : Activity() {
             val on = st.callVoice == CallVoice.ON
             voiceButton.text = voiceName(st.callVoice)
             voiceButton.contentDescription = "Muse の答え方：${voiceName(st.callVoice)}"
-            voiceButton.background = roundedBg(if (on) 0xFF2B3A6B.toInt() else 0xFFFFD38A.toInt(), 25f)
-            voiceButton.setTextColor(if (on) Color.WHITE else ink)
-            voiceButton.icon(if (on) R.drawable.ic_sound else R.drawable.ic_sound_off, 24, if (on) Color.WHITE else ink)
+            voiceButton.icon(if (on) R.drawable.ic_sound else R.drawable.ic_sound_off, 24, Color.WHITE)
         }
         val countdown = st.callPhase == CallPhase.LISTENING && st.hangupSeconds > 0
         callStatus.show(when {

@@ -5,7 +5,6 @@ import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -25,20 +24,17 @@ internal const val RED = 0xFFFA686D.toInt()
 /** [icon] is null while something is waited for. */
 internal data class CallStatus(val color: Int, val icon: Int?, val title: String, val hint: String, val listening: Boolean = false)
 
-/** The one place in a call that says whose turn it is: a small see-through chip. */
+/** The one place in a call that says whose turn it is. Plain text: only what can be pressed has a filled round shape. */
 internal class CallStatusView(context: Context) : LinearLayout(context) {
-    private val back = GradientDrawable().apply { cornerRadius = 20f }
     private val icon = ImageView(context)
-    private val title = text(18f, bold = true)
+    private val title = text(20f, bold = true)
     private val level = LevelView(context)
     private val hint = text(15f, bold = false)
     private var shown: CallStatus? = null
 
     init {
         gravity = Gravity.CENTER_VERTICAL
-        background = back
-        setPadding(16, 0, 16, 0)
-        addView(icon, LayoutParams(20, 20).apply { marginEnd = 9 })
+        addView(icon, LayoutParams(22, 22).apply { marginEnd = 9 })
         addView(title, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         addView(level, LayoutParams(48, 20).apply { marginStart = 12 })
         addView(hint, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = 12 })
@@ -54,9 +50,6 @@ internal class CallStatusView(context: Context) : LinearLayout(context) {
         if (status.listening) level.hear(micRms)
         if (status == shown) return
         shown = status
-        val rgb = status.color and 0xFFFFFF
-        back.setColor(rgb or (0x1F shl 24))
-        back.setStroke(1, rgb or (0x59 shl 24))
         title.setTextColor(status.color)
         hint.setTextColor(0xFFA9B4D0.toInt())
         icon.imageTintList = ColorStateList.valueOf(status.color)

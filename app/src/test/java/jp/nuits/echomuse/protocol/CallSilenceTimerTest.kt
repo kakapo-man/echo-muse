@@ -9,10 +9,12 @@ class CallSilenceTimerTest {
     private val shown = mutableListOf<Int>()
     private val timer = CallSilenceTimer { shown.add(it) }
 
-    @Test fun noSpeechEndsAfterSevenSeconds() {
-        for (second in 0..6) assertFalse(timer.expired(false, second * 1000L))
+    @Test fun noSpeechWaitsTenSecondsBeforeTheCountdown() {
+        for (second in 0..9) assertFalse(timer.expired(false, second * 1000L))
+        assertEquals(emptyList<Int>(), shown)
+        for (second in 10..14) assertFalse(timer.expired(false, second * 1000L))
         assertEquals(listOf(5, 4, 3, 2, 1), shown)
-        assertTrue(timer.expired(false, 7000))
+        assertTrue(timer.expired(false, 15_000))
     }
 
     @Test fun busyTimeDoesNotConsumeReplyWindow() {
@@ -42,11 +44,11 @@ class CallSilenceTimerTest {
 
     @Test fun speechAndNewReplyCancelCountdown() {
         timer.expired(false, 0)
-        timer.expired(false, 6000)
+        timer.expired(false, 14_000)
         timer.speech()
-        assertFalse(timer.expired(false, 7000))
-        timer.expired(false, 17_000)
-        assertFalse(timer.expired(true, 18_000))
+        assertFalse(timer.expired(false, 15_000))
+        timer.expired(false, 25_000)
+        assertFalse(timer.expired(true, 26_000))
         assertEquals(listOf(1, 0, 5, 0), shown)
     }
 }

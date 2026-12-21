@@ -2,7 +2,8 @@ package jp.nuits.echomuse.protocol
 
 /** One timer per call. Only the watchdog publishes countdown changes. */
 internal class CallSilenceTimer(private val onCountdown: (Int) -> Unit) {
-    private var timeoutMs = 7_000L
+    /** The last five seconds are counted down, so there are always ten quiet ones before. */
+    private var timeoutMs = 15_000L
     private var sinceMs: Long? = null
     private var displayed = 0
 
@@ -26,7 +27,6 @@ internal class CallSilenceTimer(private val onCountdown: (Int) -> Unit) {
     fun expired(busy: Boolean, nowMs: Long = System.nanoTime() / 1_000_000): Boolean {
         if (busy) {
             sinceMs = null
-            if (timeoutMs == 7_000L) timeoutMs = 15_000L
         } else if (sinceMs == null) {
             sinceMs = nowMs
         }

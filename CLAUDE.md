@@ -54,7 +54,10 @@ Muse からのメッセージ（`protocol/ChatFeed.kt`, `ChatInbox.kt`）: `/cha
 
 待機画面の「声で送る」（`audio/VoiceNote.kt`, `protocol/ChatSend.kt`, `EchoMuseService.toggleVoiceNote`）: 通話を始めずに頼む。押して話し、約2秒黙るか「今すぐ送る」で（録音中は左のボタンが「取り消し」になる）、録音（最大30秒）を `POST /chat/stream` に音声メモとして送る。文字起こしは Muse 側（SDK によると `/api/voice/dictation` は今は動いていない）。返事は文字だけで、声は出ない。返事のイベントには機器名が付かず、`ChatInbox` では「Muse からのメッセージ」として届く（2026-12-21 に実機で確認）。チャット欄と一覧には、Muse からのメッセージと、この Echo での会話の両方を並べる（`MessageLog.chat`）。会話は `files/talk-lines.json` に60件まで残し、ペアリング解除で消す。マイクを使わない試験: 24kHz の WAV を `files/voice-note-test.wav` に置き、上の ACTION_RUN_SKILL で name=`chat.voice_file`（本物の Muse に送られる）。
 
-通話の状態（`ui/CallStatusView.kt`）: 右上の小さな透明のチップ1か所だけで示し、文字と縁を画面の枠と同じ色にする（大きい・濃い・くるくる回る印は、ユーザーの希望でやめた）。水色＝話してよい（声に合わせて棒が動く）、紫＝待つか作業中（作業中は話しかけてもよい）、緑＝Muse が話す、黄＝もうすぐ切れる、赤＝マイク OFF。Muse の頭の上の枠は、検索など中身のある作業の時だけ出す。水色へは1秒続いた時だけ変える（`steadyTurn`。作業の合間の一瞬で色が行き来しないため）。
+画面の部品の決まり（2026-12-21、ユーザーの指摘）: 押せるものだけを、塗りつぶした丸いボタンにする（緑 `mint`＝主な操作、紺 `0xFF2B3A6B`＝ふつう、赤＝終了）。状態は背景も縁もない色つきの文字。お知らせの枠は角を小さく（8px）する。
+通話が自動で切れるまで: 黙って10秒は「話してください」のまま、そのあと5秒の秒読み（質問の後などはもっと長い。`CallSilenceTimer`）。
+
+通話の状態（`ui/CallStatusView.kt`）: 会話の上の小さな文字1か所だけで示し、画面の枠と同じ色にする（大きい・濃い・くるくる回る印は、ユーザーの希望でやめた）。水色＝話してよい（声に合わせて棒が動く）、紫＝待つか作業中（作業中は話しかけてもよい）、緑＝Muse が話す、黄＝もうすぐ切れる、赤＝マイク OFF。Muse の頭の上の枠は、検索など中身のある作業の時だけ出す。水色へは1秒続いた時だけ変える（`steadyTurn`。作業の合間の一瞬で色が行き来しないため）。
 動画の切り替え（`showClip`）: 前の動画の最後の絵に重ねて0.25秒でふわっと変える。縮む演出は動画の四角いふちが見えるのでやめた。動画が始まるまでの絵は `idle` の1コマ目（アカウントの静止画は背景が灰色で四角く見える）。
 「考えています」が消えない不具合（2026-12-21 修正、`protocol/TurnTracker.kt`）: Muse は発言の終わりを全部は名指しで知らせない。残りなし（`async_handoffs_pending`=0）の合図で古い発言も終わりにする（SDK の `voice_call.py` の `_follow_work` と同じ）。念のため20秒何も届かなければあきらめる。調べる時はログの `voice turn_…` と `call phase …`。
 
@@ -66,7 +69,7 @@ Muse が今していること（`MainActivity.doing` / `renderDoing`）: 検索�
 許可待ち: 待機画面のチャット欄と、通話画面の会話の上の帯で知らせる。許可そのものは Echo からできない（SDK に窓口がない。SDK には通話で声で許可できるとあるが、Gmail の送信では効かなかった。2026-12-21 ユーザーが確認）。
 
 検索中の表示（`EchoMuseService.followBrowser`, `MainActivity.renderBrowser`）: Muse が自分のパソコンのブラウザを使うと、`delta.presentation` の `kind=browser_task`（SDK の説明にはない。2026-12-21 に実機で確認）が同じ id のまま何度も届く。`version` は変わらないので、新しいかどうかは `updated_at_ms` で見る。「検索中・何手目・ページ名」だけを出し、「見る」を押した時だけ `latest_screenshot.url`（`sandbox://` を取れば `/fs/raw` で読める JPEG）を全画面にする（ユーザーの希望）。機器名が入っていないので、直前のユーザーの発言がこの Echo からの時だけ出す。6秒新しい知らせがなければ履歴から読み直す。
-作業中の通話（`EchoMuseUiState.workingHere`）: この Echo から頼んだ検索や `agent.status` の作業が続く間は、紫の枠と作業中の動きのままにし（チップは「検索中／作業中　話しかけてもOK」）、無言による自動終了も数えない（通話全体の上限5分は変わらない）。`hatch.voice.turn_settled` の `async_handoffs_pending` は返事待ちの意味もあるので使わない。ログは `activity …` と `browser task …`。`kind=file` は下の「資料」。
+作業中の通話（`EchoMuseUiState.workingHere`）: この Echo から頼んだ検索や `agent.status` の作業が続く間は、紫の枠と作業中の動きのままにし（表示は「検索中／作業中　話しかけてもOK」）、無言による自動終了も数えない（通話全体の上限5分は変わらない）。`hatch.voice.turn_settled` の `async_handoffs_pending` は返事待ちの意味もあるので使わない。ログは `activity …` と `browser task …`。`kind=file` は下の「資料」。
 
 資料（`ui/DocumentView.kt`, `protocol/OfficeReader.kt`, `EchoMuseService.openDocument`）: Muse が作ったファイルを Echo で確認・印刷する。PDF は全ページ（見えているページだけ描く）。xlsx・docx・csv・txt・md は Echo が中身を読んで簡単な HTML にする（見た目は完全には同じにならない。グラフは出ない）。計算結果が保存されていない式は式のまま出し、「PDF」ボタンで Muse に頼める。pptx などは「PDF にして見る」のカードを出し、押すとユーザーの発言として Muse のチャットに頼む（本物のスライド6ページで約10秒）。`document.show` の3秒後に同じファイルが `delta.presentation` でも届くので、60秒以内の同じ場所は開き直さない。
 印刷: Android 標準の印刷画面を開く（`com.android.bips`＝標準の印刷サービス。同じ Wi-Fi のプリンターが対象）。印刷画面が開くところまで確認済み。実際のプリンターでは未確認（2026-12-21）。
