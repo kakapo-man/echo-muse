@@ -1206,7 +1206,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                                     val textNow = transcriptBuilder.toString().takeLast(2400)
                                     _state.update { s ->
                                         if (isCallGenActive(callGen) && s.callPhase != CallPhase.IDLE) {
-                                            s.copy(callPhase = CallPhase.SPEAKING, transcriptText = textNow)
+                                            s.copy(transcriptText = textNow) // the phase follows the sound
                                         } else s
                                     }
                                 }
@@ -1230,7 +1230,8 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                                         else {
                                             val nextPhase = when {
                                                 ev.speaking -> CallPhase.SPEAKING
-                                                s.callPhase == CallPhase.SPEAKING -> CallPhase.LISTENING
+                                                ev.thinking -> CallPhase.THINKING
+                                                s.callPhase == CallPhase.SPEAKING || s.callPhase == CallPhase.THINKING -> CallPhase.LISTENING
                                                 else -> s.callPhase
                                             }
                                             s.copy(micRms = ev.micRms, callPhase = nextPhase)

@@ -46,7 +46,7 @@ README は Windows 前提（`gradlew.bat`, `pwsh`）だが、ここでは **WSL�
 
 Muse からのメッセージ（`protocol/ChatFeed.kt`, `ChatInbox.kt`）: `/chat/subscribe` を購読し、Muse が自発的に送ったものだけを出す。最新の1件を Muse の下のチャット欄に常に出し、右上の赤い印に新着の件数を出す。押すと最近20件の全文が開いて既読になる（アプリを起動し直すと消える）。スマホで打った質問への返事は、部屋の人に見えるので出さない。判定は返信先 ID、なければ直前90秒以内にユーザーの発言があるか。過去分は届かず、つないだ後の新着だけ。`agent.status` の `needs_approval` と `approvals.snapshot` で許可待ちも出す。本物での動作はユーザーが確認済み（ログ `EchoMuse` に `chat message` / `chat answer` と出る。本文は記録しない）。見本を出す: 上の ACTION_RUN_SKILL で name=`chat.event`、params にイベントの JSON。
 
-アバターの動き（`protocol/AvatarSync.kt`, `MainActivity.standbyClip` / `renderCall`）: 動画はすべて Muse の `/api/gadget/identity` から届くもの。`agent.status` の `activity_code` で切り替え、`activity_text` を頭の上に出す。作業中＝`working`、`making_something`＝光る玉、作り終わり＝`milestone_level_up`（星とマント）、ほかの作業の終わり・新着・許可待ち・2〜5分ごと＝`waking`（伸び）、通話で Muse が話す時＝`call_idle`（縦長なので正方形に切り抜く）。`connecting` は `idle` と、`waiting_for_subagents` は `working` と同じ動画なので使わない（2026-12-21 時点）。
+アバターの動き（`protocol/AvatarSync.kt`, `MainActivity.standbyClip` / `renderCall`）: 動画はすべて Muse の `/api/gadget/identity` から届くもの。`agent.status` の `activity_code` で切り替え、`activity_text` を頭の上に出す。作業中＝`working`、`making_something`＝光る玉、作り終わり＝`milestone_level_up`（星とマント）、ほかの作業の終わり・新着・許可待ち・2〜5分ごと＝`waking`（伸び）、通話で Muse が話す時＝`call_idle`（縦長なので正方形に切り抜く）。通話の段階は実際に音が出ているかで決める（返事が開いたまま黙って作業している間は「考えています」）。`connecting` は `idle` と、`waiting_for_subagents` は `working` と同じ動画なので使わない（2026-12-21 時点）。
 
 Bluetooth で曲名は出るのに音が出ない時: `dumpsys bluetooth_manager` の「A2DP Sink State」の Active peer が、つながっている iPhone と違うアドレスのままになっている（音が捨てられる）。`adb shell am force-stop com.android.bluetooth` で消え、自動で再起動する。その後 iPhone からつなぎ直す。`svc bluetooth disable` は Killed になり効かない。
 

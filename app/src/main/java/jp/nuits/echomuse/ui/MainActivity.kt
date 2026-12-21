@@ -268,6 +268,8 @@ class MainActivity : Activity() {
     private var stretchUntil = 0L
     private var nextStretch = 0L
     private var celebrating = false
+    private var wantedCallClip: File? = null
+    private var wantedCallClipAt = 0L
     private var renderedCardId: Long? = null
 
     // Mode containers
@@ -339,6 +341,7 @@ class MainActivity : Activity() {
         private val DATE_FMT = DateTimeFormatter.ofPattern("M月d日　EEEE", Locale.JAPANESE)
         private const val REQ_PERMISSIONS = 2001
         private const val STRETCH_MS = 4_900L // the waking clip once
+        private const val CLIP_SETTLE_MS = 600L // a pause between two sentences is no reason to switch
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -1286,7 +1289,14 @@ class MainActivity : Activity() {
             CallPhase.SPEAKING -> assets.extraClips[AvatarSync.CLIP_CALL_IDLE] ?: assets.idleClip
             else -> assets.idleClip
         }
-        showClip(callAvatarVideo, clip, assets)
+        val now = SystemClock.uptimeMillis()
+        if (clip != wantedCallClip) {
+            wantedCallClip = clip
+            wantedCallClipAt = now
+            callAvatarVideo.postDelayed({ if (resumed) renderState(EchoMuseRuntime.state.value) }, CLIP_SETTLE_MS + 20)
+        }
+        val settled = clipTarget !== callAvatarVideo || now - wantedCallClipAt >= CLIP_SETTLE_MS
+        showClip(callAvatarVideo, if (settled) clip else playingClip, assets)
         val still = !live && loadedStillBitmap != null
         if (still) callAvatarImage.setImageBitmap(loadedStillBitmap)
         callAvatarImage.visibility = if (still) View.VISIBLE else View.GONE

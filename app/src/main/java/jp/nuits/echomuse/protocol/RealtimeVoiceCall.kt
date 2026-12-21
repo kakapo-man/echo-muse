@@ -30,7 +30,9 @@ sealed class VoiceCallEvent {
     data class WorkingChanged(val working: Boolean) : VoiceCallEvent()
     data class TranscriptDelta(val responseId: String?, val text: String) : VoiceCallEvent()
     data class TranscriptDone(val responseId: String?, val text: String) : VoiceCallEvent()
-    data class AudioLevel(val micRms: Int, val speaking: Boolean) : VoiceCallEvent()
+
+    /** [speaking]: Muse can be heard now. [thinking]: its answer is still open, also while a tool runs in silence. */
+    data class AudioLevel(val micRms: Int, val speaking: Boolean, val thinking: Boolean) : VoiceCallEvent()
     data object PlaybackFlushed : VoiceCallEvent()
     data object InputSuppressed : VoiceCallEvent()
 }
@@ -442,9 +444,7 @@ internal class RealtimeVoiceCall(
     private fun isMicGated(): Boolean {
         if (remoteEnded || heldByServer) return true
         if (!halfDuplex) return false
-        val hasQueuedAudible = synchronized(lock) { audibleFrames > 0 }
-        val sinkActive = sinkRef.queuedBytes > 0
-        return hasQueuedAudible || sinkActive || System.currentTimeMillis() < playingUntilMs
+        return isAudible()
     }
 
     private suspend fun receiveLoop() {
@@ -722,6 +722,15 @@ internal class RealtimeVoiceCall(
         }
     }
 
+    private fun isAudible(): Boolean =
+        synchronized(lock) { audibleFrames > 0 } || sinkRef.queuedBytes > 0 || System.currentTimeMillis() < playingUntilMs
+
+    private fun audioLevel(rms: Int) = VoiceCallEvent.AudioLevel(
+        rms,
+        speaking = isAudible(),
+        thinking = synchronized(lock) { working || replyGate.openResponse != null },
+    )
+
     private fun isSpeakingOrResponseOpen(): Boolean {
         val hasOpenOrQueued = synchronized(lock) {
             audibleFrames > 0 || replyGate.openResponse != null
@@ -750,7 +759,7 @@ internal class RealtimeVoiceCall(
 
             if (!eof && isMicGated()) {
                 activity.reset()
-                onEvent(VoiceCallEvent.AudioLevel(0, speaking = true))
+                onEvent(audioLevel(0))
                 continue
             }
             while (isMicGated() && !remoteEnded) {
@@ -761,7 +770,7 @@ internal class RealtimeVoiceCall(
 
             val epochSnap = micEpoch
             val rms = pcmRms(rawFrame)
-            onEvent(VoiceCallEvent.AudioLevel(rms, speaking = isSpeakingOrResponseOpen()))
+            onEvent(audioLevel(rms))
 
             if (activity.update(rms)) silenceTimer.speech()
 
@@ -798,10 +807,9 @@ internal class RealtimeVoiceCall(
             val next = synchronized(lock) { playbackQueue.peekFirst() }
             if (next == null) {
                 val now = System.currentTimeMillis()
-                val stillSpeaking = isSpeakingOrResponseOpen()
-                if (reportedSpeaking && !stillSpeaking) {
+                if (reportedSpeaking && !isAudible()) {
                     reportedSpeaking = false
-                    onEvent(VoiceCallEvent.AudioLevel(0, speaking = false))
+                    onEvent(audioLevel(0))
                 }
                 delay(10L)
                 continue
@@ -821,7 +829,7 @@ internal class RealtimeVoiceCall(
             if (next.audible) {
                 playingUntilMs = maxOf(playingUntilMs, now + heldMs + SETTLE_MS)
                 reportedSpeaking = true
-                onEvent(VoiceCallEvent.AudioLevel(0, speaking = true))
+                onEvent(audioLevel(0))
             }
         }
     }
