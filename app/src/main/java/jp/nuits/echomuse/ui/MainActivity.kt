@@ -5,6 +5,7 @@ import jp.nuits.echomuse.R
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.KeyguardManager
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -63,6 +64,7 @@ import jp.nuits.echomuse.service.EchoMuseService
 import jp.nuits.echomuse.service.EchoMuseUiState
 import jp.nuits.echomuse.service.ErrorSeverity
 import jp.nuits.echomuse.service.ScreenStage
+import jp.nuits.echomuse.skills.AppSkillExecutor
 import jp.nuits.echomuse.skills.DisplayCard
 import jp.nuits.echomuse.wakeword.WakeSensitivity
 import java.time.LocalDateTime
@@ -247,6 +249,8 @@ class MainActivity : Activity() {
     private lateinit var perimeterView: PerimeterFrameView
     private lateinit var dimScrimView: View
     private lateinit var cardPanel: LinearLayout
+    private lateinit var weatherView: WeatherView
+    private lateinit var linkStatusView: TextView
     private var renderedCardId: Long? = null
 
     // Mode containers
@@ -317,6 +321,8 @@ class MainActivity : Activity() {
         private val TIME_FMT = DateTimeFormatter.ofPattern("HH:mm")
         private val DATE_FMT = DateTimeFormatter.ofPattern("M月d日　EEEE", Locale.JAPANESE)
         private const val REQ_PERMISSIONS = 2001
+        private const val WEATHER_SHORT = 166
+        private const val WEATHER_TALL = 268
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -341,8 +347,25 @@ class MainActivity : Activity() {
                 updateClockText()
                 walk.tick(standbyContainer.isShown && hasWindowFocus() && settingsOverlay.visibility != View.VISIBLE,
                     EchoMuseRuntime.state.value.nightDimEnabled)
+                weatherView.update(EchoMuseRuntime.state.value.weather, LocalDateTime.now())
                 delay(1000L)
             }
+        }
+    }
+
+    /** The chart uses the whole column unless a note needs the row below it. */
+    private fun fitWeather() {
+        val shared = pinnedNoticeView.visibility == View.VISIBLE
+        val height = if (shared) WEATHER_SHORT else WEATHER_TALL
+        val params = weatherView.layoutParams
+        if (params.height != height) weatherView.layoutParams = params.apply { this.height = height }
+    }
+
+    private fun openWeather() {
+        try {
+            startActivity(AppSkillExecutor.weatherIntent(this, EchoMuseRuntime.weatherPageUrl()))
+        } catch (_: ActivityNotFoundException) {
+            // No browser installed: the chart itself stays useful.
         }
     }
 
@@ -609,26 +632,42 @@ class MainActivity : Activity() {
         }
         panel.place(gear, 424, 28, 54, 54)
         val clock = FrameLayout(context).apply {
-            clockTextView = label("", 144).apply {
+            clockTextView = label("", 104).apply {
                 typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
                 letterSpacing = -0.04f
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
             }
-            place(clockTextView, 0, 0, 420, 170)
-            dateTextView = label("", 26).apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }
-            place(dateTextView, 9, 157, 410, 42)
-            pinnedNoticeView = label("", 17).apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }
-            place(pinnedNoticeView, 9, 200, 426, 56)
+            place(clockTextView, 0, 0, 300, 100)
+            dateTextView = label("", 23).apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }
+            place(dateTextView, 312, 22, 228, 34)
+            linkStatusView = label("", 16).apply {
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                maxLines = 2
+            }
+            place(linkStatusView, 312, 56, 228, 40)
+            weatherView = WeatherView(context).apply {
+                visibility = View.GONE
+                setOnClickListener { openWeather() }
+            }
+            place(weatherView, 0, 108, 540, WEATHER_TALL)
+            pinnedNoticeView = label("", 20).apply {
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                background = roundedBg(0xFF1B2447.toInt(), 22f)
+                setPadding(18, 6, 18, 6)
+                maxLines = 3
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }
+            place(pinnedNoticeView, 0, 284, 540, 92)
         }
-        panel.place(clock, 35, 105, 440, 256)
+        panel.place(clock, 38, 84, 540, 376)
         clock.pivotY = 105f
         clock.pivotX = 172f
-        val portrait = FrameLayout(context).apply {
-            background = roundedBg(0x17FFFFFF, 224f)
-        }
-        panel.place(portrait, 496, 16, 448, 448)
-        val rim = View(context).apply { background = roundedBg(0x75FFFFFF, 214f) }
-        portrait.place(rim, 10, 10, 428, 428)
+        val portrait = FrameLayout(context)
+        panel.place(portrait, 604, 48, 328, 420)
+        val halo = View(context).apply { background = roundedBg(0x17FFFFFF, 164f) }
+        portrait.place(halo, 0, 0, 328, 328)
+        val rim = View(context).apply { background = roundedBg(0x75FFFFFF, 157f) }
+        portrait.place(rim, 7, 7, 314, 314)
         standbyPrimaryCard = object : FrameLayout(context) {
             override fun dispatchTouchEvent(event: MotionEvent): Boolean {
                 if (event.actionMasked == MotionEvent.ACTION_DOWN &&
@@ -636,27 +675,28 @@ class MainActivity : Activity() {
                 return super.dispatchTouchEvent(event)
             }
         }.apply {
-            background = roundedBg(Color.WHITE, 210f)
-            outlineProvider = roundedOutline(210f)
+            background = roundedBg(Color.WHITE, 154f)
+            outlineProvider = roundedOutline(154f)
             clipToOutline = true
             contentDescription = "Muse と話す"
         }
-        portrait.place(standbyPrimaryCard, 14, 14, 420, 420)
+        portrait.place(standbyPrimaryCard, 10, 10, 308, 308)
         standbyAvatarImage = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
-        standbyPrimaryCard.place(standbyAvatarImage, 19, 38, 382, 382)
+        standbyPrimaryCard.place(standbyAvatarImage, 14, 14, 280, 280)
         standbyAvatarVideo = avatarVideo()
-        standbyPrimaryCard.place(standbyAvatarVideo, 19, 38, 382, 382)
-        standbyPrimaryTitle = label("", 23, true).apply {
+        standbyPrimaryCard.place(standbyAvatarVideo, 14, 14, 280, 280)
+        standbyPrimaryTitle = label("", 21, true).apply {
             setTextColor(ink)
-            setPadding(44, 0, 44, 0)
+            setPadding(34, 0, 34, 30)
         }
         standbyPrimaryCard.addView(standbyPrimaryTitle, MATCH_PARENT, MATCH_PARENT)
-        talk = label("", 25, true).apply {
+        // The talk label sits on the lower edge of the portrait and moves with it.
+        talk = label("", 21, true).apply {
             setTextColor(ink)
             setOnClickListener { standbyPrimaryCard.performClick() }
         }
-        panel.place(talk, 40, 372, 438, 74)
-        walk = StandbyMotion(panel, lake, shade, portrait, clock, talk, listOf(gear, standbyNightBtn, brand))
+        portrait.place(talk, 34, 284, 260, 60)
+        walk = StandbyMotion(panel, lake, shade, portrait, clock, listOf(gear, standbyNightBtn, brand))
     }
 
     private fun buildCallLayout() = FrameLayout(this).apply {
@@ -1009,16 +1049,16 @@ class MainActivity : Activity() {
         val action = when (st.errorSeverity) {
             ErrorSeverity.AUTH_REQUIRED -> "再ペアリングを開始"
             ErrorSeverity.NETWORK_WARNING -> "再接続"
-            else -> if (blocked) "本体上部のボタンでマイクをON" else "タップして話す"
+            else -> if (blocked) "上のボタンでマイクをON" else "タップして話す"
         }
         if (talk.text != action) {
             talk.text = action
-            val inset = if (blocked || st.errorSeverity != ErrorSeverity.NONE) 0 else 109
+            val inset = if (blocked || st.errorSeverity != ErrorSeverity.NONE) 0 else 34
             talk.setPadding(inset, 0, inset, 0)
-            talk.background = roundedBg(if (blocked) 0x20FFFFFF else mint, 37f)
+            talk.background = roundedBg(if (blocked) 0xFF39415F.toInt() else mint, 30f)
             talk.setTextColor(if (blocked) Color.WHITE else ink)
             if (blocked || st.errorSeverity != ErrorSeverity.NONE) talk.setCompoundDrawables(null, null, null, null)
-            else talk.icon(R.drawable.ic_mic, 30, ink)
+            else talk.icon(R.drawable.ic_mic, 26, ink)
         }
         if (micState.tag != muted) {
             micState.tag = muted
@@ -1033,7 +1073,11 @@ class MainActivity : Activity() {
             standbyNightBtn.icon(if (st.nightDimEnabled) R.drawable.ic_sun else R.drawable.ic_moon, 26)
             standbyNightBtn.contentDescription = if (st.nightDimEnabled) "通常の明るさ" else "夜間モード"
         }
-        pinnedNoticeView.text = st.pinnedNotice.ifEmpty { if (!st.linkConnected) st.linkStatusText else "" }
+        pinnedNoticeView.text = st.pinnedNotice
+        pinnedNoticeView.visibility = if (st.pinnedNotice.isEmpty()) View.GONE else View.VISIBLE
+        fitWeather()
+        linkStatusView.text = if (st.linkConnected) "" else st.linkStatusText
+        weatherView.update(st.weather, LocalDateTime.now())
         val hasAvatar = st.errorSeverity == ErrorSeverity.NONE && st.avatarAssets.hasAnyMedia
         standbyPrimaryTitle.visibility = if (hasAvatar) View.GONE else View.VISIBLE
         if (hasAvatar) {

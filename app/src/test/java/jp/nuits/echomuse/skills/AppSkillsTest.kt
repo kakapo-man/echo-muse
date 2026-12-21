@@ -78,6 +78,13 @@ class AppSkillsTest {
     }
 
     @Test
+    fun weatherPlaceIsOptional() {
+        assertEquals(ParseResult.Ok(SkillAction.SetWeatherPlace(null)), parse("weather.set_place"))
+        assertEquals(ParseResult.Ok(SkillAction.SetWeatherPlace(null)), parse("weather.set_place", """{"place":null}"""))
+        assertEquals(ParseResult.Ok(SkillAction.SetWeatherPlace("名古屋市")), parse("weather.set_place", """{"place":" 名古屋市 "}"""))
+    }
+
+    @Test
     fun specsFollowSdkLimits() {
         val specs = AppSkills.specs()
         assertEquals(AppSkills.names, specs.keys)

@@ -12,6 +12,9 @@ import android.view.KeyEvent
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import jp.nuits.echomuse.weather.WeatherReport
+import jp.nuits.echomuse.weather.WeatherSources
+import java.time.LocalDateTime
 import java.util.concurrent.TimeUnit
 
 /** What skills need from the Echo Muse app itself. */
@@ -21,6 +24,10 @@ interface SkillHost {
 
     /** Blocks until a choice is tapped. Null: closed, replaced or timed out. */
     fun askCard(card: DisplayCard, seconds: Int): Int?
+
+    /** Null when the place name is unknown. */
+    fun setWeatherPlace(name: String?): WeatherReport?
+    fun weatherUrl(): String
 }
 
 /**
@@ -103,6 +110,22 @@ class AppSkillExecutor(
                 if (choice != null) put("choice", action.card.choices[choice])
             })
         }
+        is SkillAction.SetWeatherPlace -> host.setWeatherPlace(action.name)?.let { ok(summary(it)) }
+            ?: fail("failed: place not found")
+        SkillAction.OpenWeather -> {
+            start(weatherIntent(context, host.weatherUrl()))
+            ok()
+        }
+    }
+
+    private fun summary(report: WeatherReport): JSONObject {
+        val json = JSONObject().put("place", report.place.name)
+        val now = LocalDateTime.now()
+        report.forecast.day(now.toLocalDate())?.let {
+            json.put("weather_now", WeatherSources.describe(report.forecast.codeAt(now) ?: it.code)).put("max_c", it.max).put("min_c", it.min)
+                .put("rain_percent_rest_of_day", report.forecast.rainPercentFrom(now))
+        }
+        return json
     }
 
     private fun playYouTube(query: String): JSONObject {
@@ -148,6 +171,13 @@ class AppSkillExecutor(
 
     companion object {
         private const val TAG = "EchoMuseSkills"
+        private const val YAHOO_WEATHER_PACKAGE = "jp.co.yahoo.android.weather.type1"
+
+        /** The Yahoo! weather app when it is installed, otherwise the city's web page. */
+        fun weatherIntent(context: Context, url: String): Intent =
+            context.packageManager.getLaunchIntentForPackage(YAHOO_WEATHER_PACKAGE)
+                ?: Intent(Intent.ACTION_VIEW, Uri.parse(url))
+
         const val NEWPIPE_PACKAGE = "org.schabi.newpipe"
         const val DESKCLOCK_PACKAGE = "com.android.deskclock"
         const val DESKCLOCK_TAB_EXTRA = "deskclock.select.tab"

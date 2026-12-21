@@ -11,7 +11,6 @@ internal class StandbyMotion(
     private val shade: View,
     private val portrait: View,
     private val clock: View,
-    private val talk: View,
     private val icons: List<View>,
 ) {
     private var left = false
@@ -68,13 +67,12 @@ internal class StandbyMotion(
             val hop = if (night) 0f else kotlin.math.sin(t * Math.PI * 6).toFloat() * lift
             lake.translationX = 55 - 110 * x
             shade.alpha = x
-            // Clock above the portrait, talk button below, in both directions.
-            portrait.move(-480 * x, 48 * lift + 12 * hop, 1 - .49f * lift, 3 * hop)
-            clock.move(442 * x, -104 * lift, 1 - .48f * lift, -3 * hop)
-            talk.move(442 * x, 35 * lift, 1 - .4f * lift, 0f)
+            // The clock column passes above the portrait, in both directions.
+            portrait.move(-576 * x, 96 * lift + 12 * hop, 1 - .49f * lift, 3 * hop)
+            clock.move(344 * x, -104 * lift, 1 - .5f * lift, -3 * hop)
             order.forEachIndexed { i, icon ->
                 val u = ((t - .045f * i) / .91f).coerceIn(0f, 1f)
-                icon.move(442 * (if (left) u else 1 - u), -14 * lift + 5 * hop,
+                icon.move(344 * (if (left) u else 1 - u), -14 * lift + 5 * hop,
                     1 - .2f * lift, 6 * hop)
             }
         }

@@ -23,6 +23,9 @@ import jp.nuits.echomuse.skills.AppSkills
 import jp.nuits.echomuse.skills.CardAnswer
 import jp.nuits.echomuse.skills.DisplayCard
 import jp.nuits.echomuse.skills.SkillHost
+import jp.nuits.echomuse.weather.WeatherReport
+import jp.nuits.echomuse.weather.WeatherRepository
+import jp.nuits.echomuse.weather.WeatherSources
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -137,6 +140,7 @@ data class EchoMuseUiState(
     val pinnedNotice: String = "",
     val card: DisplayCard? = null,
     val cardAnswer: CardAnswer? = null,
+    val weather: WeatherReport? = null,
     val nightDimEnabled: Boolean = false,
     val videoCallEnabled: Boolean = false,
     val avatarAssets: AvatarAssets = AvatarAssets(),
@@ -284,7 +288,8 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 - Supports `alarm.set` / `timer.start` (Clock app, no UI), `alarm.show`, `timer.show` and `stopwatch.show` (the stopwatch must be started by tapping Start).
 - Supports `youtube.play` to search YouTube and play the top result in NewPipe, and `media.control` (play, pause, toggle, next, previous, stop) for whatever is playing.
 - Supports `display.home` to bring this Muse screen back after another app was opened.
-- Supports `display.show` for a card with text or a list, and `display.ask` for a question with tap buttons (waits up to 60 seconds). Prefer them when content is easier to read than to hear. A tap can come from anyone at the screen and does not replace Muse's own approval steps."""
+- Supports `display.show` for a card with text or a list, and `display.ask` for a question with tap buttons (waits up to 60 seconds). Prefer them when content is easier to read than to hear. A tap can come from anyone at the screen and does not replace Muse's own approval steps.
+- The standby screen shows an hourly weather chart. `weather.set_place` changes its city and `weather.open` opens the detailed Yahoo! Japan page."""
 
     fun initialize(context: Context) {
         val ctx = context.applicationContext
@@ -292,6 +297,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             if (appContext == null) {
                 appContext = ctx
                 store = GadgetStateStore(File(ctx.filesDir, "musegadget"))
+                weatherRepository = WeatherRepository(File(ctx.filesDir, "weather-place.json"))
                 val videoCall = uiPrefs(ctx).getBoolean(PREF_VIDEO_CALL, false)
                 _state.update { it.copy(videoCallEnabled = videoCall) }
             }
@@ -352,6 +358,15 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             if (closed == null) closeCard(id, null)
             return closed?.cardAnswer?.takeIf { it.cardId == id }?.choice
         }
+
+        override fun setWeatherPlace(name: String?): WeatherReport? {
+            val repo = weatherRepository ?: return null
+            val report = if (name == null) repo.useCurrentLocation() else repo.setPlace(name)
+            if (report != null) _state.update { it.copy(weather = report) }
+            return report
+        }
+
+        override fun weatherUrl(): String = weatherPageUrl()
     }
 
     /** Runs a Muse command from `adb shell am broadcast` for testing without talking to Muse. */
@@ -363,6 +378,31 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 "params is not a JSON object"
             }
             Log.i(TAG, "admin skill $name -> $result")
+        }
+    }
+
+    /** `#hour` skips the ads above the hourly forecast. */
+    fun weatherPageUrl(): String = _state.value.weather?.place?.yahooUrl?.ifEmpty { null }?.let { "$it#hour" }
+        ?: WeatherSources.YAHOO_TOP
+
+    private var weatherRepository: WeatherRepository? = null
+    private var weatherLoopJob: Job? = null
+
+    private fun ensureWeatherLoop() {
+        val repo = weatherRepository ?: return
+        if (weatherLoopJob?.isActive == true) return
+        weatherLoopJob = scope.launch {
+            while (isActive) {
+                val ok = try {
+                    val report = repo.load()
+                    _state.update { it.copy(weather = report) }
+                    true
+                } catch (e: Exception) {
+                    Log.w(TAG, "weather update failed: ${e.javaClass.simpleName}")
+                    false
+                }
+                delay(if (ok) 30 * 60_000L else 2 * 60_000L)
+            }
         }
     }
 
@@ -1517,6 +1557,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         ensureLinkLoop()
         ensureTokenRotationLoop()
         ensureAvatarSyncLoop()
+        ensureWeatherLoop()
         if (_state.value.hasMicPermission) {
             ensureAudioLoop()
         }

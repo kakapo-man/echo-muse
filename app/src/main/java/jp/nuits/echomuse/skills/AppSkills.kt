@@ -21,6 +21,10 @@ sealed interface SkillAction {
     data object ShowHome : SkillAction
     data class ShowCard(val card: DisplayCard) : SkillAction
     data class AskCard(val card: DisplayCard) : SkillAction
+
+    /** [name] is null for the automatic location. */
+    data class SetWeatherPlace(val name: String?) : SkillAction
+    data object OpenWeather : SkillAction
 }
 
 /** A panel Muse puts on the screen. With [choices] it waits for a tap on one of them. */
@@ -60,6 +64,8 @@ object AppSkills {
     const val DISPLAY_HOME = "display.home"
     const val DISPLAY_SHOW = "display.show"
     const val DISPLAY_ASK = "display.ask"
+    const val WEATHER_SET_PLACE = "weather.set_place"
+    const val WEATHER_OPEN = "weather.open"
 
     /** How long a question stays on screen, and the longer limit Muse is told to wait for the result. */
     const val ASK_SECONDS = 60
@@ -76,7 +82,7 @@ object AppSkills {
 
     val names: Set<String> = setOf(
         ALARM_SET, ALARM_SHOW, TIMER_START, TIMER_SHOW, STOPWATCH_SHOW, YOUTUBE_PLAY, MEDIA_CONTROL, DISPLAY_HOME,
-        DISPLAY_SHOW, DISPLAY_ASK,
+        DISPLAY_SHOW, DISPLAY_ASK, WEATHER_SET_PLACE, WEATHER_OPEN,
     )
 
     /** `commands_v2` entries for link.register. Descriptions stay under 300 bytes. */
@@ -123,6 +129,12 @@ object AppSkills {
             optional = mapOf("body" to prop("string", "Details shown under the question")),
             timeoutMs = ASK_TIMEOUT_MS,
         ),
+        WEATHER_SET_PLACE to spec(
+            "Set the place of the weather chart on the standby screen. Omit place to detect the current city from the internet connection. Returns the place and today's forecast.",
+            optional = mapOf("place" to prop("string", "Japanese city name, e.g. 名古屋市")),
+            timeoutMs = 60_000,
+        ),
+        WEATHER_OPEN to spec("Open the detailed Yahoo! Japan weather page for the place of the weather chart."),
     )
 
     fun parse(name: String, params: JSONObject): ParseResult = when (name) {
@@ -183,6 +195,10 @@ object AppSkills {
                 )
             }
         }
+        WEATHER_SET_PLACE -> ParseResult.Ok(
+            SkillAction.SetWeatherPlace(if (params.isNull("place")) null else cleanText(params.optString("place"), MAX_LABEL).ifEmpty { null }),
+        )
+        WEATHER_OPEN -> ParseResult.Ok(SkillAction.OpenWeather)
         else -> ParseResult.Invalid("unknown command: $name")
     }
 
