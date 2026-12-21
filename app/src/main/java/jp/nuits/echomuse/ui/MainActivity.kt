@@ -258,6 +258,8 @@ class MainActivity : Activity() {
     private val nowPlaying by lazy { NowPlayingSource(this, ::renderNowPlaying) }
     private lateinit var linkStatusView: TextView
     private lateinit var messageView: TextView
+    private lateinit var bell: View
+    private lateinit var bellBadge: TextView
     private var renderedCardId: Long? = null
 
     // Mode containers
@@ -328,7 +330,6 @@ class MainActivity : Activity() {
         private val TIME_FMT = DateTimeFormatter.ofPattern("HH:mm")
         private val DATE_FMT = DateTimeFormatter.ofPattern("M月d日　EEEE", Locale.JAPANESE)
         private const val REQ_PERMISSIONS = 2001
-        private val MESSAGE_TIME_FMT = java.text.SimpleDateFormat("H:mm", Locale.JAPANESE)
         private const val WEATHER_SHORT = 166
         private const val WEATHER_TALL = 268
     }
@@ -408,13 +409,16 @@ class MainActivity : Activity() {
         nowPlayingToggle.contentDescription = if (now.playing) "一時停止" else "再生"
     }
 
-    /** The line under the portrait: a waiting approval first, then the latest message Muse sent on its own. */
+    /** The line under the portrait: a waiting approval first, then the latest unread message from Muse. */
     private fun renderMessage(st: EchoMuseUiState) {
-        val message = st.chatMessage
+        val message = st.chatMessages.firstOrNull()?.takeIf { st.unreadMessages > 0 }
+        bellBadge.visibility = if (st.unreadMessages > 0) View.VISIBLE else View.GONE
+        bellBadge.text = st.unreadMessages.toString()
+        bell.contentDescription = if (st.unreadMessages > 0) "メッセージ 未読${st.unreadMessages}件" else "メッセージ"
         messageView.visibility = if (st.approvalPending || message != null) View.VISIBLE else View.GONE
         val text = when {
             st.approvalPending -> "許可待ちがあります。スマホの Muse アプリで確認してください"
-            message != null -> MESSAGE_TIME_FMT.format(java.util.Date(message.atMs)) + "  " + message.text.replace(Regex("\\s+"), " ")
+            message != null -> message.timeLabel() + "  " + message.text.replace(Regex("\\s+"), " ")
             else -> ""
         }
         if (messageView.text.toString() == text) return
@@ -422,7 +426,7 @@ class MainActivity : Activity() {
         messageView.background = roundedBg(if (st.approvalPending) 0xFFFFD38A.toInt() else 0xFF1B2447.toInt(), 20f)
         messageView.setTextColor(if (st.approvalPending) ink else Color.WHITE)
         if (st.approvalPending) messageView.setOnClickListener(null)
-        else messageView.setOnClickListener { EchoMuseRuntime.openChatMessage() }
+        else messageView.setOnClickListener { EchoMuseRuntime.openChatMessages() }
         messageView.isClickable = !st.approvalPending
     }
 
@@ -783,6 +787,13 @@ class MainActivity : Activity() {
             visibility = View.GONE
         }
         portrait.place(messageView, 0, 354, 328, 62)
+        bell = roundButton(R.drawable.ic_bell, "メッセージ") { EchoMuseRuntime.openChatMessages() }
+        portrait.place(bell, 274, 0, 54, 54)
+        bellBadge = label("", 15, true).apply {
+            background = roundedBg(0xFFE5484D.toInt(), 12f)
+            visibility = View.GONE
+        }
+        portrait.place(bellBadge, 302, 0, 26, 24)
         walk = StandbyMotion(panel, lake, shade, portrait, clock, listOf(gear, standbyNightBtn, brand))
     }
 

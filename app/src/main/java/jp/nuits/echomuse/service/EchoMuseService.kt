@@ -141,7 +141,9 @@ data class EchoMuseUiState(
     val transcriptText: String = "",
     val hangupSeconds: Int = 0,
     val pinnedNotice: String = "",
-    val chatMessage: ChatMessage? = null,
+    /** Newest first, kept until the app restarts. The first [unreadMessages] have not been opened yet. */
+    val chatMessages: List<ChatMessage> = emptyList(),
+    val unreadMessages: Int = 0,
     val approvalPending: Boolean = false,
     val card: DisplayCard? = null,
     val cardAnswer: CardAnswer? = null,
@@ -429,20 +431,30 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 Log.i(TAG, "chat message from Muse, shown=${!inCall}")
                 val message = update.message.copy(text = sanitizeDisplayText(update.message.text).trim())
                 if (!inCall && message.text.isNotEmpty()) _state.update {
-                    if (ownerKey != null && it.pairedOwnerKey != ownerKey) it else it.copy(chatMessage = message)
+                    if (ownerKey != null && it.pairedOwnerKey != ownerKey) it
+                    else it.copy(
+                        chatMessages = (listOf(message) + it.chatMessages).take(MAX_CHAT_MESSAGES),
+                        unreadMessages = (it.unreadMessages + 1).coerceAtMost(MAX_CHAT_MESSAGES),
+                    )
                 }
             }
             ChatInbox.Update.Answer -> Log.i(TAG, "chat answer to the owner, not shown")
         }
     }
 
-    /** Opens the whole message as a card and takes it off the standby screen. */
-    fun openChatMessage() {
-        val message = _state.value.chatMessage ?: return
+    private const val MAX_CHAT_MESSAGES = 20
+
+    /** Lists the latest messages in full on a card and marks them as read. */
+    fun openChatMessages() {
         val id = nextCardId.incrementAndGet()
-        _state.update {
-            if (it.chatMessage !== message) it
-            else it.copy(chatMessage = null, card = DisplayCard("${it.museName} からのメッセージ", message.text, id = id))
+        _state.update { s ->
+            val card = DisplayCard(
+                title = "${s.museName} からのメッセージ",
+                body = if (s.chatMessages.isEmpty()) "まだありません" else "",
+                items = s.chatMessages.map { "${it.timeLabel()}\n${it.text}" },
+                id = id,
+            )
+            s.copy(unreadMessages = 0, card = card)
         }
     }
 
@@ -550,7 +562,8 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 },
                 pinnedNotice = if (sameOwner) prev.pinnedNotice else "",
                 card = if (sameOwner) prev.card else null,
-                chatMessage = if (sameOwner) prev.chatMessage else null,
+                chatMessages = if (sameOwner) prev.chatMessages else emptyList(),
+                unreadMessages = if (sameOwner) prev.unreadMessages else 0,
                 approvalPending = sameOwner && prev.approvalPending,
                 transcriptText = if (sameOwner) prev.transcriptText else "",
                 linkStatusText = if (pairing == null) {
@@ -818,7 +831,8 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 avatarAssets = AvatarAssets(),
                 pinnedNotice = "",
                 card = null,
-                chatMessage = null,
+                chatMessages = emptyList(),
+                unreadMessages = 0,
                 approvalPending = false,
                 transcriptText = "",
                 setupOverrideStep = 2,
@@ -1901,7 +1915,8 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     },
                     pinnedNotice = if (sameOwner) prev.pinnedNotice else "",
                 card = if (sameOwner) prev.card else null,
-                chatMessage = if (sameOwner) prev.chatMessage else null,
+                chatMessages = if (sameOwner) prev.chatMessages else emptyList(),
+                unreadMessages = if (sameOwner) prev.unreadMessages else 0,
                 approvalPending = sameOwner && prev.approvalPending,
                     transcriptText = if (sameOwner) prev.transcriptText else "",
                     errorSeverity = ErrorSeverity.NONE,
@@ -2121,7 +2136,8 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 museName = "Muse",
                 pinnedNotice = "",
                 card = null,
-                chatMessage = null,
+                chatMessages = emptyList(),
+                unreadMessages = 0,
                 approvalPending = false,
                 transcriptText = "",
                 setupOverrideStep = if (s.hasSdkToken) 2 else 1,

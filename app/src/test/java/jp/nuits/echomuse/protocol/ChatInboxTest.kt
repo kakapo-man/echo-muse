@@ -38,6 +38,14 @@ class ChatInboxTest {
     }
 
     @Test
+    fun timeShowsTheDateOnlyForOtherDays() {
+        val at = java.time.LocalDateTime.of(2026, 12, 21, 9, 5)
+        val message = ChatMessage("a", at.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli())
+        assertEquals("9:05", message.timeLabel(at.plusHours(3)))
+        assertEquals("12/21 9:05", message.timeLabel(at.plusDays(1)))
+    }
+
+    @Test
     fun approvals() {
         assertEquals(Update.Approval(true), feed("approvals.snapshot", """{"pending_approvals":[{}],"recent_approvals":[]}"""))
         assertEquals(Update.Approval(false), feed("agent.status", """{"activity_code":"online"}"""))

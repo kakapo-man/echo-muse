@@ -1,8 +1,18 @@
 package jp.nuits.echomuse.protocol
 
 import org.json.JSONObject
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
-data class ChatMessage(val text: String, val atMs: Long)
+data class ChatMessage(val text: String, val atMs: Long) {
+    /** The time, with the date unless the message is from today. */
+    fun timeLabel(now: LocalDateTime = LocalDateTime.now()): String {
+        val at = LocalDateTime.ofInstant(Instant.ofEpochMilli(atMs), ZoneId.systemDefault())
+        return at.format(DateTimeFormatter.ofPattern(if (at.toLocalDate() == now.toLocalDate()) "H:mm" else "M/d H:mm"))
+    }
+}
 
 /**
  * Picks what the standby screen shows from the main chat: messages Muse sends on its own, and whether
