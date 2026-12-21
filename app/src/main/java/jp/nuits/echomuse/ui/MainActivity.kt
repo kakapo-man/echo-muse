@@ -63,6 +63,7 @@ import jp.nuits.echomuse.service.EchoMuseService
 import jp.nuits.echomuse.service.EchoMuseUiState
 import jp.nuits.echomuse.service.ErrorSeverity
 import jp.nuits.echomuse.service.ScreenStage
+import jp.nuits.echomuse.skills.DisplayCard
 import jp.nuits.echomuse.wakeword.WakeSensitivity
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -245,6 +246,8 @@ class MainActivity : Activity() {
     private lateinit var rootFrame: FrameLayout
     private lateinit var perimeterView: PerimeterFrameView
     private lateinit var dimScrimView: View
+    private lateinit var cardPanel: LinearLayout
+    private var renderedCardId: Long? = null
 
     // Mode containers
     private lateinit var standbyContainer: FrameLayout
@@ -340,6 +343,55 @@ class MainActivity : Activity() {
                     EchoMuseRuntime.state.value.nightDimEnabled)
                 delay(1000L)
             }
+        }
+    }
+
+    /** The panel covers the half next to the avatar in a call, and leaves the call buttons free. */
+    private fun renderCard(card: DisplayCard?, stage: ScreenStage) {
+        val visible = card != null && stage != ScreenStage.SETUP
+        cardPanel.visibility = if (visible) View.VISIBLE else View.GONE
+        val height = if (stage == ScreenStage.CALL) 356 else 448
+        if (cardPanel.layoutParams.height != height) {
+            cardPanel.layoutParams = cardPanel.layoutParams.apply { this.height = height }
+        }
+        if (card?.id == renderedCardId) return
+        renderedCardId = card?.id
+        cardPanel.removeAllViews()
+        if (card == null) return
+
+        fun line(value: String, size: Int, bold: Boolean = false) = label(value, size, bold).apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setLineSpacing(4f, 1.05f)
+        }
+        val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        header.addView(line(card.title, 25, true).apply { maxLines = 3 }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        header.addView(
+            roundButton(R.drawable.ic_close, "閉じる") { EchoMuseRuntime.closeCard(card.id, null) },
+            LinearLayout.LayoutParams(54, 54).apply { marginStart = 12 },
+        )
+        cardPanel.addView(header, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        if (card.body.isNotEmpty()) content.addView(line(card.body, 21), MATCH_PARENT, WRAP_CONTENT)
+        card.items.forEach { item ->
+            content.addView(line("•  $item", 22).apply { setPadding(0, 9, 0, 9) }, MATCH_PARENT, WRAP_CONTENT)
+        }
+        cardPanel.addView(
+            ScrollView(this).apply { addView(content, MATCH_PARENT, WRAP_CONTENT) },
+            LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = 10 },
+        )
+        card.choices.withIndex().chunked(2).forEach { pair ->
+            val buttons = LinearLayout(this)
+            pair.forEachIndexed { column, (index, name) ->
+                buttons.addView(label(name, 20, true).apply {
+                    setTextColor(ink)
+                    background = roundedBg(mint, 28f)
+                    setPadding(12, 0, 12, 0)
+                    maxLines = 2
+                    setOnClickListener { EchoMuseRuntime.closeCard(card.id, index) }
+                }, LinearLayout.LayoutParams(0, 60, 1f).apply { if (column > 0) marginStart = 12 })
+            }
+            cardPanel.addView(buttons, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = 10 })
         }
     }
 
@@ -457,6 +509,13 @@ class MainActivity : Activity() {
         callContainer = buildCallLayout()
         setupContainer = buildSetupLayout()
         settingsOverlay = buildSettingsOverlay()
+        cardPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBg(0xFF1B2447.toInt(), 28f, 0x3BFFFFFF, 1)
+            setPadding(24, 18, 24, 18)
+            isClickable = true // keeps touches from reaching the avatar underneath
+            visibility = View.GONE
+        }
 
         perimeterView = PerimeterFrameView(this)
         dimScrimView = View(this).apply {
@@ -468,6 +527,7 @@ class MainActivity : Activity() {
         rootFrame.addView(standbyContainer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         rootFrame.addView(callContainer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         rootFrame.addView(setupContainer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        rootFrame.place(cardPanel, 486, 16, 458, 448)
         rootFrame.addView(settingsOverlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         rootFrame.addView(perimeterView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         rootFrame.addView(dimScrimView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -937,6 +997,7 @@ class MainActivity : Activity() {
             ScreenStage.CALL -> renderCall(st)
             ScreenStage.SETUP -> renderSetup(st)
         }
+        renderCard(st.card, stage)
         if (settingsOverlay.visibility == View.VISIBLE) renderSettings(st)
     }
 

@@ -20,6 +20,9 @@ import android.util.Log
 import android.view.Surface
 import jp.nuits.echomuse.skills.AppSkillExecutor
 import jp.nuits.echomuse.skills.AppSkills
+import jp.nuits.echomuse.skills.CardAnswer
+import jp.nuits.echomuse.skills.DisplayCard
+import jp.nuits.echomuse.skills.SkillHost
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -38,13 +41,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import jp.nuits.echomuse.audio.AndroidMic24kCapture
 import jp.nuits.echomuse.audio.AndroidPcm24kTrack
 import jp.nuits.echomuse.audio.EarconPlayer
@@ -78,6 +84,7 @@ import jp.nuits.echomuse.wakeword.WakeWordDetector
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 enum class ScreenStage {
@@ -128,6 +135,8 @@ data class EchoMuseUiState(
     val transcriptText: String = "",
     val hangupSeconds: Int = 0,
     val pinnedNotice: String = "",
+    val card: DisplayCard? = null,
+    val cardAnswer: CardAnswer? = null,
     val nightDimEnabled: Boolean = false,
     val videoCallEnabled: Boolean = false,
     val avatarAssets: AvatarAssets = AvatarAssets(),
@@ -274,7 +283,8 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 - Supports `display.card` to pin or clear a short reminder or status note on the ambient clock screen.
 - Supports `alarm.set` / `timer.start` (Clock app, no UI), `alarm.show`, `timer.show` and `stopwatch.show` (the stopwatch must be started by tapping Start).
 - Supports `youtube.play` to search YouTube and play the top result in NewPipe, and `media.control` (play, pause, toggle, next, previous, stop) for whatever is playing.
-- Supports `display.home` to bring this Muse screen back after another app was opened."""
+- Supports `display.home` to bring this Muse screen back after another app was opened.
+- Supports `display.show` for a card with text or a list, and `display.ask` for a question with tap buttons (waits up to 60 seconds). Prefer them when content is easier to read than to hear. A tap can come from anyone at the screen and does not replace Muse's own approval steps."""
 
     fun initialize(context: Context) {
         val ctx = context.applicationContext
@@ -314,6 +324,47 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 
     private const val PREF_VIDEO_CALL = "video_call"
     private fun uiPrefs(ctx: Context) = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE)
+
+    /** Closes the card on screen; [choice] is the tapped button, or null for the close button. */
+    fun closeCard(cardId: Long, choice: Int?) {
+        _state.update { if (it.card?.id == cardId) it.copy(card = null, cardAnswer = CardAnswer(cardId, choice)) else it }
+    }
+
+    private val nextCardId = AtomicLong(0L)
+
+    private val skillHost = object : SkillHost {
+        override fun showHome() = wakeDisplayAndBringToFront()
+
+        override fun showCard(card: DisplayCard) {
+            putCard(card)
+        }
+
+        private fun putCard(card: DisplayCard): Long {
+            val id = nextCardId.incrementAndGet()
+            _state.update { it.copy(card = card.copy(id = id)) }
+            wakeDisplayAndBringToFront()
+            return id
+        }
+
+        override fun askCard(card: DisplayCard, seconds: Int): Int? {
+            val id = putCard(card)
+            val closed = runBlocking { withTimeoutOrNull(seconds * 1000L) { state.first { it.card?.id != id } } }
+            if (closed == null) closeCard(id, null)
+            return closed?.cardAnswer?.takeIf { it.cardId == id }?.choice
+        }
+    }
+
+    /** Runs a Muse command from `adb shell am broadcast` for testing without talking to Muse. */
+    internal fun runSkillFromAdmin(name: String, params: String) {
+        scope.launch {
+            val result = try {
+                executeDeviceCommand(name, JSONObject(params))
+            } catch (_: org.json.JSONException) {
+                "params is not a JSON object"
+            }
+            Log.i(TAG, "admin skill $name -> $result")
+        }
+    }
 
     internal fun attachStoreForTest(testStore: GadgetStateStore?, initialState: EchoMuseUiState? = null) {
         linkStopDeferred?.complete(Unit)
@@ -397,6 +448,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     prev.avatarAssets
                 },
                 pinnedNotice = if (sameOwner) prev.pinnedNotice else "",
+                card = if (sameOwner) prev.card else null,
                 transcriptText = if (sameOwner) prev.transcriptText else "",
                 linkStatusText = if (pairing == null) {
                     "未ペアリング"
@@ -662,6 +714,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 museName = "Muse",
                 avatarAssets = AvatarAssets(),
                 pinnedNotice = "",
+                card = null,
                 transcriptText = "",
                 setupOverrideStep = 2,
             )
@@ -1740,6 +1793,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                         diskAvatar
                     },
                     pinnedNotice = if (sameOwner) prev.pinnedNotice else "",
+                card = if (sameOwner) prev.card else null,
                     transcriptText = if (sameOwner) prev.transcriptText else "",
                     errorSeverity = ErrorSeverity.NONE,
                     errorMessage = "",
@@ -1957,6 +2011,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 avatarAssets = AvatarAssets(),
                 museName = "Muse",
                 pinnedNotice = "",
+                card = null,
                 transcriptText = "",
                 setupOverrideStep = if (s.hasSdkToken) 2 else 1,
                 errorSeverity = ErrorSeverity.AUTH_REQUIRED,
@@ -2069,7 +2124,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         skillExecutor?.let { return it }
         val ctx = appContext ?: return null
         return synchronized(this) {
-            skillExecutor ?: AppSkillExecutor(ctx, showHome = { wakeDisplayAndBringToFront() })
+            skillExecutor ?: AppSkillExecutor(ctx, skillHost)
                 .also { skillExecutor = it }
         }
     }
@@ -2278,6 +2333,7 @@ class AdminCommandReceiver : BroadcastReceiver() {
         const val ACTION_STOP_PAIRING = "jp.nuits.echomuse.ACTION_STOP_PAIRING"
         const val ACTION_START_CALL = "jp.nuits.echomuse.ACTION_START_CALL"
         const val ACTION_HANGUP = "jp.nuits.echomuse.ACTION_HANGUP"
+        const val ACTION_RUN_SKILL = "jp.nuits.echomuse.ACTION_RUN_SKILL"
         const val ACTION_TOGGLE_WAKEWORD = "jp.nuits.echomuse.ACTION_TOGGLE_WAKEWORD"
     }
 
@@ -2321,6 +2377,13 @@ class AdminCommandReceiver : BroadcastReceiver() {
                 EchoMuseRuntime.setWakeWordEnabled(next)
                 resultCode = 0
                 resultData = "OK: wakeWordEnabled=$next"
+            }
+            ACTION_RUN_SKILL -> {
+                EchoMuseRuntime.runSkillFromAdmin(
+                    intent.getStringExtra("name").orEmpty(), intent.getStringExtra("params") ?: "{}",
+                )
+                resultCode = 0
+                resultData = "OK: see logcat tag EchoMuse"
             }
             "jp.nuits.echomuse.ACTION_PREVIEW_UI" -> {
                 val mode = intent.getStringExtra("mode") ?: "reset"

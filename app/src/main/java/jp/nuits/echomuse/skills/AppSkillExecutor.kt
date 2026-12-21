@@ -14,6 +14,15 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
+/** What skills need from the Echo Muse app itself. */
+interface SkillHost {
+    fun showHome()
+    fun showCard(card: DisplayCard)
+
+    /** Blocks until a choice is tapped. Null: closed, replaced or timed out. */
+    fun askCard(card: DisplayCard, seconds: Int): Int?
+}
+
 /**
  * Runs a [SkillAction] with Android intents. Called on an IO thread.
  * Starting activities from the background needs the SYSTEM_ALERT_WINDOW app-op
@@ -21,7 +30,7 @@ import java.util.concurrent.TimeUnit
  */
 class AppSkillExecutor(
     private val context: Context,
-    private val showHome: () -> Unit,
+    private val host: SkillHost,
     private val http: OkHttpClient = OkHttpClient.Builder()
         .callTimeout(12, TimeUnit.SECONDS)
         .build(),
@@ -81,8 +90,18 @@ class AppSkillExecutor(
             ok(JSONObject().put("action", action.command.wire))
         }
         SkillAction.ShowHome -> {
-            showHome()
+            host.showHome()
             ok()
+        }
+        is SkillAction.ShowCard -> {
+            host.showCard(action.card)
+            ok()
+        }
+        is SkillAction.AskCard -> {
+            val choice = host.askCard(action.card, AppSkills.ASK_SECONDS)
+            ok(JSONObject().put("answered", choice != null).apply {
+                if (choice != null) put("choice", action.card.choices[choice])
+            })
         }
     }
 

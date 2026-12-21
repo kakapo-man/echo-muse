@@ -1,5 +1,6 @@
 package jp.nuits.echomuse.skills
 
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -18,7 +19,21 @@ sealed interface SkillAction {
     data class PlayYouTube(val query: String) : SkillAction
     data class Media(val command: MediaCommand) : SkillAction
     data object ShowHome : SkillAction
+    data class ShowCard(val card: DisplayCard) : SkillAction
+    data class AskCard(val card: DisplayCard) : SkillAction
 }
+
+/** A panel Muse puts on the screen. With [choices] it waits for a tap on one of them. */
+data class DisplayCard(
+    val title: String,
+    val body: String = "",
+    val items: List<String> = emptyList(),
+    val choices: List<String> = emptyList(),
+    val id: Long = 0L,
+)
+
+/** How a card was closed: [choice] is null when the user closed it without choosing. */
+data class CardAnswer(val cardId: Long, val choice: Int?)
 
 enum class MediaCommand(val wire: String) {
     PLAY("play"), PAUSE("pause"), TOGGLE("toggle"), NEXT("next"), PREVIOUS("previous"), STOP("stop");
@@ -43,6 +58,17 @@ object AppSkills {
     const val YOUTUBE_PLAY = "youtube.play"
     const val MEDIA_CONTROL = "media.control"
     const val DISPLAY_HOME = "display.home"
+    const val DISPLAY_SHOW = "display.show"
+    const val DISPLAY_ASK = "display.ask"
+
+    /** How long a question stays on screen, and the longer limit Muse is told to wait for the result. */
+    const val ASK_SECONDS = 60
+    private const val ASK_TIMEOUT_MS = (ASK_SECONDS + 10) * 1000
+    private const val MAX_TITLE = 80
+    private const val MAX_BODY = 1000
+    private const val MAX_ITEMS = 20
+    private const val MAX_ITEM = 120
+    private const val MAX_CHOICE = 24
 
     const val MAX_TIMER_SECONDS = 24 * 60 * 60
     private const val MAX_LABEL = 60
@@ -50,6 +76,7 @@ object AppSkills {
 
     val names: Set<String> = setOf(
         ALARM_SET, ALARM_SHOW, TIMER_START, TIMER_SHOW, STOPWATCH_SHOW, YOUTUBE_PLAY, MEDIA_CONTROL, DISPLAY_HOME,
+        DISPLAY_SHOW, DISPLAY_ASK,
     )
 
     /** `commands_v2` entries for link.register. Descriptions stay under 300 bytes. */
@@ -79,6 +106,23 @@ object AppSkills {
             required = mapOf("action" to prop("string", "One of play, pause, toggle, next, previous, stop")),
         ),
         DISPLAY_HOME to spec("Bring the Echo Muse screen back to the front, closing the view of other apps."),
+        DISPLAY_SHOW to spec(
+            "Show a card with a title and text and/or a list on the Echo Show 5 screen, e.g. a recipe, schedule or shopping list. The user closes it.",
+            required = mapOf("title" to prop("string", "Card title, up to $MAX_TITLE characters")),
+            optional = mapOf(
+                "body" to prop("string", "Text, up to $MAX_BODY characters; line breaks allowed"),
+                "items" to prop("array", "List of up to $MAX_ITEMS strings"),
+            ),
+        ),
+        DISPLAY_ASK to spec(
+            "Show a question with 2-4 tap buttons and wait up to $ASK_SECONDS s. Returns answered and choice. Anyone at the screen can tap: this does not replace your own approval step for sending mail, payments etc.",
+            required = mapOf(
+                "question" to prop("string", "Question, up to $MAX_TITLE characters"),
+                "choices" to prop("array", "2 to 4 different button labels, up to $MAX_CHOICE characters each"),
+            ),
+            optional = mapOf("body" to prop("string", "Details shown under the question")),
+            timeoutMs = ASK_TIMEOUT_MS,
+        ),
     )
 
     fun parse(name: String, params: JSONObject): ParseResult = when (name) {
@@ -115,8 +159,45 @@ object AppSkills {
             }
         }
         DISPLAY_HOME -> ParseResult.Ok(SkillAction.ShowHome)
+        DISPLAY_SHOW -> {
+            val card = DisplayCard(
+                title = cleanText(params.optString("title", ""), MAX_TITLE),
+                body = cleanBody(params.optString("body", "")),
+                items = strings(params, "items", MAX_ITEM).orEmpty().take(MAX_ITEMS),
+            )
+            when {
+                card.title.isEmpty() -> ParseResult.Invalid("title must not be empty")
+                card.body.isEmpty() && card.items.isEmpty() -> ParseResult.Invalid("body or items is needed")
+                else -> ParseResult.Ok(SkillAction.ShowCard(card))
+            }
+        }
+        DISPLAY_ASK -> {
+            val question = cleanText(params.optString("question", ""), MAX_TITLE)
+            val choices = strings(params, "choices", MAX_CHOICE).orEmpty()
+            when {
+                question.isEmpty() -> ParseResult.Invalid("question must not be empty")
+                choices.size !in 2..4 || choices.distinct().size != choices.size ->
+                    ParseResult.Invalid("choices must be 2 to 4 different strings")
+                else -> ParseResult.Ok(
+                    SkillAction.AskCard(DisplayCard(question, cleanBody(params.optString("body", "")), choices = choices)),
+                )
+            }
+        }
         else -> ParseResult.Invalid("unknown command: $name")
     }
+
+    /** Accepts a JSON array, or the same array encoded as a string. */
+    private fun strings(params: JSONObject, key: String, max: Int): List<String>? {
+        val array = when (val v = params.opt(key)) {
+            is JSONArray -> v
+            is String -> try { JSONArray(v) } catch (_: Exception) { return null }
+            else -> return null
+        }
+        return (0 until array.length()).map { cleanText(array.optString(it), max) }.filter { it.isNotEmpty() }
+    }
+
+    private fun cleanBody(raw: String): String =
+        raw.filter { it == '\n' || !it.isISOControl() }.trim().take(MAX_BODY)
 
     /** Accepts integers given as JSON numbers or numeric strings; rejects fractions. */
     internal fun intParam(params: JSONObject, key: String): Int? {

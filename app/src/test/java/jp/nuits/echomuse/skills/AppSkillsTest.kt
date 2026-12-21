@@ -60,6 +60,24 @@ class AppSkillsTest {
     }
 
     @Test
+    fun cardsNeedContentAndDistinctChoices() {
+        assertEquals(
+            ParseResult.Ok(SkillAction.ShowCard(DisplayCard("買い物", "a\nb", listOf("牛乳", "卵")))),
+            parse("display.show", """{"title":"買い物","body":"a\nb\t","items":["牛乳",""," 卵 "]}"""),
+        )
+        invalid("display.show", """{"title":"買い物"}""")
+        invalid("display.show", """{"body":"x"}""")
+        assertEquals(
+            ParseResult.Ok(SkillAction.AskCard(DisplayCard("送る?", choices = listOf("はい", "いいえ")))),
+            parse("display.ask", """{"question":"送る?","choices":"[\"はい\",\"いいえ\"]"}"""),
+        )
+        invalid("display.ask", """{"question":"送る?","choices":["はい"]}""")
+        invalid("display.ask", """{"question":"送る?","choices":["はい","はい"]}""")
+        invalid("display.ask", """{"question":"送る?","choices":["1","2","3","4","5"]}""")
+        invalid("display.ask", """{"choices":["はい","いいえ"]}""")
+    }
+
+    @Test
     fun specsFollowSdkLimits() {
         val specs = AppSkills.specs()
         assertEquals(AppSkills.names, specs.keys)
