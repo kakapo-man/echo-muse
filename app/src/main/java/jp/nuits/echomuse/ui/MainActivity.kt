@@ -250,6 +250,12 @@ class MainActivity : Activity() {
     private lateinit var dimScrimView: View
     private lateinit var cardPanel: LinearLayout
     private lateinit var weatherView: WeatherView
+    private lateinit var nowPlayingPanel: FrameLayout
+    private lateinit var nowPlayingArt: ImageView
+    private lateinit var nowPlayingTitle: TextView
+    private lateinit var nowPlayingArtist: TextView
+    private lateinit var nowPlayingToggle: TextView
+    private val nowPlaying by lazy { NowPlayingSource(this, ::renderNowPlaying) }
     private lateinit var linkStatusView: TextView
     private var renderedCardId: Long? = null
 
@@ -353,9 +359,56 @@ class MainActivity : Activity() {
         }
     }
 
-    /** The chart uses the whole column unless a note needs the row below it. */
+    /** A row under the weather chart while music plays. */
+    private fun buildNowPlayingPanel() = FrameLayout(this).apply {
+        background = roundedBg(0xFF1B2447.toInt(), 22f)
+        isClickable = true
+        visibility = View.GONE
+        nowPlayingArt = ImageView(context).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = roundedBg(0x24FFFFFF, 14f)
+            outlineProvider = roundedOutline(14f)
+            clipToOutline = true
+        }
+        place(nowPlayingArt, 10, 10, 72, 72)
+        fun line(size: Int, bold: Boolean) = label("", size, bold).apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            isSingleLine = true
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        nowPlayingTitle = line(21, true)
+        place(nowPlayingTitle, 96, 14, 252, 34)
+        nowPlayingArtist = line(16, false).apply { setTextColor(0xFFB4C1DF.toInt()) }
+        place(nowPlayingArtist, 96, 48, 252, 28)
+        place(roundButton(R.drawable.ic_previous, "前の曲") { nowPlaying.previous() }, 354, 19, 54, 54)
+        nowPlayingToggle = roundButton(R.drawable.ic_pause, "一時停止") { nowPlaying.togglePlay() }
+        place(nowPlayingToggle, 414, 19, 54, 54)
+        place(roundButton(R.drawable.ic_next, "次の曲") { nowPlaying.next() }, 474, 19, 54, 54)
+    }
+
+    private fun renderNowPlaying(now: NowPlaying?) {
+        nowPlayingPanel.visibility = if (now == null) View.GONE else View.VISIBLE
+        fitWeather()
+        if (now == null) {
+            nowPlayingArt.setImageDrawable(null)
+            return
+        }
+        nowPlayingTitle.text = now.title
+        nowPlayingArtist.text = listOf(now.artist, now.source).filter { it.isNotBlank() }.joinToString("  •  ")
+        if (now.art != null) {
+            nowPlayingArt.scaleType = ImageView.ScaleType.CENTER_CROP
+            nowPlayingArt.setImageBitmap(now.art)
+        } else {
+            nowPlayingArt.scaleType = ImageView.ScaleType.CENTER
+            nowPlayingArt.setImageResource(R.drawable.ic_wave)
+        }
+        nowPlayingToggle.icon(if (now.playing) R.drawable.ic_pause else R.drawable.ic_play, 26)
+        nowPlayingToggle.contentDescription = if (now.playing) "一時停止" else "再生"
+    }
+
+    /** The chart uses the whole column unless a song or a note needs the row below it. */
     private fun fitWeather() {
-        val shared = pinnedNoticeView.visibility == View.VISIBLE
+        val shared = nowPlayingPanel.visibility == View.VISIBLE || pinnedNoticeView.visibility == View.VISIBLE
         val height = if (shared) WEATHER_SHORT else WEATHER_TALL
         val params = weatherView.layoutParams
         if (params.height != height) weatherView.layoutParams = params.apply { this.height = height }
@@ -437,6 +490,7 @@ class MainActivity : Activity() {
         renderState(EchoMuseRuntime.state.value)
         applyImmersiveFullscreen()
         EchoMuseRuntime.refreshPermissions()
+        nowPlaying.start()
     }
 
     override fun onAttachedToWindow() {
@@ -479,6 +533,7 @@ class MainActivity : Activity() {
     override fun onPause() {
         resumed = false
         super.onPause()
+        nowPlaying.stop()
         walk.stop()
         releaseClip()
     }
@@ -650,6 +705,9 @@ class MainActivity : Activity() {
                 setOnClickListener { openWeather() }
             }
             place(weatherView, 0, 108, 540, WEATHER_TALL)
+            nowPlayingPanel = buildNowPlayingPanel()
+            place(nowPlayingPanel, 0, 284, 540, 92)
+            // A note from Muse covers the song until it is cleared; the weather stays visible.
             pinnedNoticeView = label("", 20).apply {
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
                 background = roundedBg(0xFF1B2447.toInt(), 22f)
