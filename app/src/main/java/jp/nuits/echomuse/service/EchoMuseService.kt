@@ -182,6 +182,8 @@ data class EchoMuseUiState(
     /** Newest first, kept until the app restarts. The first [unreadMessages] have not been opened yet. */
     val chatMessages: List<ChatMessage> = emptyList(),
     val unreadMessages: Int = 0,
+    /** Name of an idle act of Muse to show now, from adb. */
+    val previewAct: String? = null,
     val voiceNote: VoiceNoteState = VoiceNoteState.NONE,
     val approvalPending: Boolean = false,
     /** Null while Muse is not working. */
@@ -1482,6 +1484,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     )
                 }
             }
+            "sleep", "eat", "exercise" -> _state.update { it.copy(previewAct = mode.uppercase()) }
             "speaking" -> _state.update {
                 it.copy(
                     callPhase = CallPhase.SPEAKING,
@@ -1509,6 +1512,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                         setupOverrideStep = null,
                         errorSeverity = ErrorSeverity.NONE,
                         errorMessage = "",
+                        previewAct = null,
                     )
                 }
                 refreshStateFromDisk()

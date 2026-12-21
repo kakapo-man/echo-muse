@@ -72,6 +72,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import jp.nuits.echomuse.protocol.MuseActivity
 import jp.nuits.echomuse.protocol.AvatarAssets
 import jp.nuits.echomuse.protocol.AvatarSync
@@ -315,6 +316,7 @@ class MainActivity : Activity() {
     private lateinit var standbyPrimaryCard: FrameLayout
     private lateinit var standbyAvatarImage: ImageView
     private lateinit var standbyAvatarVideo: TextureView
+    private lateinit var idleActView: IdleActView
     private lateinit var standbyPrimaryTitle: TextView
 
     private lateinit var callHeaderText: TextView
@@ -371,6 +373,7 @@ class MainActivity : Activity() {
         private val DATE_FMT = DateTimeFormatter.ofPattern("yy/MM/dd(E)", Locale.JAPANESE)
         private const val REQ_PERMISSIONS = 2001
         private const val STRETCH_MS = 4_900L // the waking clip once
+        private const val NIGHT_SLEEP_MS = 30 * 60_000L
         private const val BROWSER_HEIGHT = 60
         private const val DOING_HOLD_MS = 900L
         private const val CLIP_SETTLE_MS = 600L // a pause between two sentences is no reason to switch
@@ -399,7 +402,7 @@ class MainActivity : Activity() {
                 walk.tick(standbyContainer.isShown && hasWindowFocus() && settingsOverlay.visibility != View.VISIBLE,
                     EchoMuseRuntime.state.value.nightDimEnabled)
                 weatherView.update(EchoMuseRuntime.state.value.weather, LocalDateTime.now())
-                if (resumed && standbyContainer.isShown && SystemClock.uptimeMillis() >= nextStretch) {
+                if (resumed && standbyContainer.isShown && SystemClock.uptimeMillis() >= minOf(nextStretch, idleActUntil)) {
                     renderState(EchoMuseRuntime.state.value)
                 }
                 delay(1000L)
@@ -485,27 +488,86 @@ class MainActivity : Activity() {
         )
     }
 
-    /** Muse at work while it works; a short clip, usually a stretch, when it finishes, when something new arrives, and now and then. */
+    /**
+     * Muse at work while it works; a stretch when it finishes and when something new arrives. Now and then it
+     * stretches, exercises, has a snack or takes a nap, and at night it sleeps.
+     */
     private fun standbyClip(st: EchoMuseUiState): File? {
         val now = SystemClock.uptimeMillis()
         val before = lastStandby
         lastStandby = st
-        if (nextStretch == 0L) nextStretch = now + Random.nextLong(120_000, 300_001)
+        val assets = st.avatarAssets
+        val night = st.nightDimEnabled || LocalDateTime.now().hour < 5
+        if (nextStretch == 0L) nextStretch = now + nextPause(night)
+        val busy = st.activity != null || st.workingHere || st.voiceNote != VoiceNoteState.NONE
         val news = before != null && (st.unreadMessages > before.unreadMessages ||
             (st.approvalPending && !before.approvalPending) || (st.activity == null && before.activity != null))
-        if (news || (now >= nextStretch && !st.nightDimEnabled)) {
-            stretchUntil = now + STRETCH_MS
-            // A thing Muse has made earns its star and cape.
-            celebrating = st.activity == null && before?.activity?.code == AvatarSync.CLIP_MAKING
-            nextStretch = now + Random.nextLong(120_000, 300_001)
-            standbyAvatarVideo.postDelayed({ if (resumed) renderState(EchoMuseRuntime.state.value) }, STRETCH_MS + 20)
+        val woke = idleAct == IdleAct.SLEEP && now >= idleActUntil
+        if (busy || news || now >= idleActUntil) endIdleAct()
+        val preview = st.previewAct?.takeIf { it != before?.previewAct }
+        if (preview != null) {
+            beginIdleAct(IdleAct.valueOf(preview), assets, night)
+        } else if (news || woke || (now >= nextStretch && !busy && idleAct == null)) {
+            nextStretch = now + nextPause(night)
+            val act = if (news || woke) null else if (night) IdleAct.SLEEP else (IdleAct.values().toList() + null).random()
+            if (act != null) beginIdleAct(act, assets, night)
+            else if (news || !night) {
+                stretchUntil = now + STRETCH_MS
+                // A thing Muse has made earns its star and cape.
+                celebrating = st.activity == null && before?.activity?.code == AvatarSync.CLIP_MAKING
+                standbyAvatarVideo.postDelayed({ if (resumed) renderState(EchoMuseRuntime.state.value) }, STRETCH_MS + 20)
+            }
         }
-        val assets = st.avatarAssets
         return when {
             st.activity != null || st.workingHere -> workClip(st.activity, assets)
             now < stretchUntil -> assets.extraClips[AvatarSync.CLIP_LEVEL_UP].takeIf { celebrating } ?: assets.wakingClip
+            idleAct == IdleAct.EXERCISE -> assets.wakingClip
+            idleAct == IdleAct.SLEEP && idleActView.visibility == View.VISIBLE -> return null // the bed covers it
             else -> null
         } ?: assets.idleClip
+    }
+
+    private var idleAct: IdleAct? = null
+    private var idleActUntil = Long.MAX_VALUE
+
+    private fun nextPause(night: Boolean): Long =
+        if (night) Random.nextLong(20_000, 60_001) else Random.nextLong(120_000, 300_001)
+
+    private fun beginIdleAct(act: IdleAct, assets: AvatarAssets, night: Boolean) {
+        endIdleAct()
+        val clip = assets.wakingClip
+        if (clip == null && act != IdleAct.EAT) return
+        val length = if (act == IdleAct.SLEEP && night) NIGHT_SLEEP_MS else act.durationMs
+        idleAct = act
+        idleActUntil = SystemClock.uptimeMillis() + length
+        nextStretch = idleActUntil + nextPause(night)
+        if (act != IdleAct.SLEEP) {
+            idleActView.start(act, null)
+            return
+        }
+        // The clip begins with Muse's eyes closed.
+        uiScope.launch {
+            val still = withContext(Dispatchers.IO) {
+                val reader = android.media.MediaMetadataRetriever()
+                try {
+                    reader.setDataSource(clip!!.path)
+                    reader.getFrameAtTime(0)
+                } catch (_: RuntimeException) {
+                    null
+                } finally {
+                    reader.release()
+                }
+            }
+            if (idleAct != IdleAct.SLEEP) return@launch
+            if (still == null) endIdleAct() else idleActView.start(act, still)
+            if (resumed) renderState(EchoMuseRuntime.state.value)
+        }
+    }
+
+    private fun endIdleAct() {
+        idleAct = null
+        idleActUntil = Long.MAX_VALUE
+        idleActView.stop()
     }
 
     private fun workClip(activity: MuseActivity?, assets: AvatarAssets): File? =
@@ -892,6 +954,11 @@ class MainActivity : Activity() {
         standbyPrimaryCard.place(standbyAvatarImage, 14, 14, 280, 280)
         standbyAvatarVideo = avatarVideo()
         standbyPrimaryCard.place(standbyAvatarVideo, 14, 14, 280, 280)
+        idleActView = IdleActView(context) { angle, lift ->
+            standbyAvatarVideo.rotation = angle
+            standbyAvatarVideo.translationY = -lift
+        }
+        standbyPrimaryCard.addView(idleActView, MATCH_PARENT, MATCH_PARENT)
         standbyPrimaryTitle = label("", 21, true).apply {
             setTextColor(ink)
             setPadding(34, 0, 34, 30)
@@ -1295,7 +1362,7 @@ class MainActivity : Activity() {
 
         when (stage) {
             ScreenStage.STANDBY -> renderStandby(st)
-            ScreenStage.CALL -> renderCall(st)
+            ScreenStage.CALL -> { endIdleAct(); renderCall(st) }
             ScreenStage.SETUP -> renderSetup(st)
         }
         renderCard(st.card, stage)
@@ -1454,6 +1521,7 @@ class MainActivity : Activity() {
             standbyPrimaryCard.setOnLongClickListener(null)
         } else {
             releaseClip()
+            endIdleAct()
             standbyAvatarVideo.visibility = View.GONE
             standbyAvatarImage.visibility = View.GONE
             standbyPrimaryTitle.text = st.errorMessage.ifEmpty { st.museName } +
