@@ -22,6 +22,9 @@ import android.graphics.SurfaceTexture
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaPlayer
+import jp.nuits.echomuse.protocol.TalkRow
+import jp.nuits.echomuse.protocol.SharedItem
+import jp.nuits.echomuse.protocol.SharedEntry
 import jp.nuits.echomuse.protocol.TalkLog
 import jp.nuits.echomuse.protocol.TalkLine
 import jp.nuits.echomuse.protocol.ChatMessage
@@ -305,8 +308,8 @@ class MainActivity : Activity() {
     private lateinit var callAvatarImage: ImageView
     private lateinit var stageVisualizer: StageVisualizerView
     private lateinit var captionScrollView: ScrollView
-    private lateinit var captionTextView: TextView
-    private lateinit var pastTalkView: TextView
+    private lateinit var pastTalk: LinearLayout
+    private lateinit var currentTalk: LinearLayout
     private lateinit var jumpLatestBtn: TextView
     private lateinit var bargeInBtn: TextView
     private lateinit var callName: TextView
@@ -344,8 +347,8 @@ class MainActivity : Activity() {
 
     private var userScrolledUp = false
     private var lastAutoScrollResetJob: Job? = null
-    private var renderedPast: List<TalkLine>? = null
-    private var renderedCurrent: List<TalkLine>? = null
+    private var renderedPast: List<TalkRow>? = null
+    private var renderedCurrent: List<TalkRow>? = null
 
     companion object {
         private val TIME_FMT = DateTimeFormatter.ofPattern("HH:mm")
@@ -520,13 +523,8 @@ class MainActivity : Activity() {
         if (card.body.isNotEmpty()) content.addView(line(card.body, 21), MATCH_PARENT, WRAP_CONTENT)
         card.items.forEachIndexed { index, item ->
             val link = card.links[index]
-            val row = line(if (link == null) "•  $item" else "▶  $item", 22)
-            if (link == null) row.setPadding(0, 9, 0, 9) else {
-                row.setPadding(16, 12, 16, 12)
-                row.background = roundedBg(0xFF2B3A6B.toInt(), 16f)
-                row.setOnClickListener { EchoMuseRuntime.openShared(link) }
-            }
-            content.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { if (link != null) setMargins(0, 6, 0, 6) })
+            if (link != null) content.addSharedRow(link)
+            else content.addView(line("•  $item", 22).apply { setPadding(0, 9, 0, 9) }, MATCH_PARENT, WRAP_CONTENT)
         }
         cardPanel.addView(
             ScrollView(this).apply { addView(content, MATCH_PARENT, WRAP_CONTENT) },
@@ -957,19 +955,10 @@ class MainActivity : Activity() {
                 false
             }
             val lines = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-            pastTalkView = TextView(context).apply {
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
-                setLineSpacing(dp(4).toFloat(), 1.1f)
-                setTextColor(0xFFA9B4D0.toInt())
-                setPadding(0, 0, 0, 16)
-            }
-            lines.addView(pastTalkView, MATCH_PARENT, WRAP_CONTENT)
-            captionTextView = TextView(context).apply {
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
-                setLineSpacing(dp(6).toFloat(), 1.15f)
-                setTextColor(0xFFFFFFFF.toInt())
-            }
-            lines.addView(captionTextView, MATCH_PARENT, WRAP_CONTENT)
+            pastTalk = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, 16) }
+            currentTalk = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            lines.addView(pastTalk, MATCH_PARENT, WRAP_CONTENT)
+            lines.addView(currentTalk, MATCH_PARENT, WRAP_CONTENT)
             addView(lines, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         place(captionScrollView, 484, 146, 436, 220)
@@ -1360,19 +1349,67 @@ class MainActivity : Activity() {
         val visualize = !live && !still && clip == null
         stageVisualizer.visibility = if (visualize) View.VISIBLE else View.GONE
         if (visualize) stageVisualizer.updateState(st.callPhase, st.micRms)
-        val past = TalkLog.before(st.talk, st.callStartedAtMs)
-        val current = TalkLog.current(st.talk, st.callLines, st.callStartedAtMs).ifEmpty {
-            if (st.callPhase == CallPhase.LISTENING) listOf(TalkLine("", false, "どうぞ、お話しください。", 0L)) else emptyList()
+        val (newLinks, oldLinks) = st.shared.partition { it.item.atMs >= st.callStartedAtMs }
+        val past = TalkLog.rows(TalkLog.before(st.talk, st.callStartedAtMs), oldLinks)
+        val current = TalkLog.rows(TalkLog.current(st.talk, st.callLines, st.callStartedAtMs), newLinks).ifEmpty {
+            if (st.callPhase == CallPhase.LISTENING) listOf(TalkRow.Text(listOf(TalkLine("", false, "どうぞ、お話しください。", 0L)))) else emptyList()
         }
         if (past != renderedPast || current != renderedCurrent) {
-            if (past != renderedPast) pastTalkView.text = talkText(past, times = true)
-            pastTalkView.visibility = if (past.isEmpty()) View.GONE else View.VISIBLE
-            captionTextView.text = talkText(current, times = false)
+            if (past != renderedPast) showTalk(pastTalk, renderedPast, past, isPast = true)
+            showTalk(currentTalk, renderedCurrent, current, isPast = false)
             renderedPast = past
             renderedCurrent = current
             if (!userScrolledUp) captionScrollView.post { captionScrollView.fullScroll(View.FOCUS_DOWN) }
         }
         bargeInBtn.visibility = if (st.callPhase == CallPhase.SPEAKING) View.VISIBLE else View.GONE
+    }
+
+    /** While Muse speaks only the last text grows, so the other rows are left as they are. */
+    private fun showTalk(column: LinearLayout, before: List<TalkRow>?, rows: List<TalkRow>, isPast: Boolean) {
+        val same = before.orEmpty().zip(rows).takeWhile { (a, b) -> a == b }.size
+        while (column.childCount > same) column.removeViewAt(column.childCount - 1)
+        rows.drop(same).forEach { row ->
+            when (row) {
+                is TalkRow.Link -> column.addSharedRow(row.entry)
+                is TalkRow.Text -> column.addView(TextView(this).apply {
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isPast) 19f else 24f)
+                    setLineSpacing(dp(if (isPast) 4 else 6).toFloat(), if (isPast) 1.1f else 1.15f)
+                    setTextColor(if (isPast) 0xFFA9B4D0.toInt() else Color.WHITE)
+                    text = talkText(row.lines, times = isPast)
+                }, MATCH_PARENT, WRAP_CONTENT)
+            }
+        }
+    }
+
+    /** A picture, sound or video that opens again when tapped. */
+    private fun LinearLayout.addSharedRow(entry: SharedEntry) {
+        val item = entry.item
+        val action = when (item.kind) {
+            SharedItem.Kind.IMAGE -> "画像を見る"
+            SharedItem.Kind.SOUND -> "音声を聞く"
+            SharedItem.Kind.VIDEO -> "YouTube で再生"
+        }
+        val title = item.title.ifEmpty { "画像" }
+        val row = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedBg(0xFF2B3A6B.toInt(), 16f)
+            setPadding(12, 10, 12, 10)
+            setOnClickListener { EchoMuseRuntime.openShared(item) }
+        }
+        val thumb = entry.thumb?.let { BitmapFactory.decodeFile(it.path) }
+        if (thumb != null) {
+            row.addView(ImageView(context).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setImageBitmap(thumb)
+            }, LinearLayout.LayoutParams(84, 84).apply { marginEnd = 14 })
+        }
+        row.addView(label("▶ $action  ${ChatMessage(title, item.atMs).timeLabel()}\n$title", 20).apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setLineSpacing(4f, 1.05f)
+            maxLines = 3
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { setMargins(0, 6, 0, 6) })
     }
 
     /** The user's words are green. With [times], a pause of 10 minutes or more begins with the time. */

@@ -31,6 +31,17 @@ class TalkLogTest {
     }
 
     @Test
+    fun linksStandWhereTheyHappened() {
+        fun link(at: Long) = SharedEntry(SharedItem(SharedItem.Kind.IMAGE, "p$at", "", at), null)
+        val (a, b, c) = listOf(line("a", 10), line("b", 20), line("c", 30))
+        assertEquals(
+            listOf(TalkRow.Link(link(5)), TalkRow.Text(listOf(a, b)), TalkRow.Link(link(25)), TalkRow.Text(listOf(c)), TalkRow.Link(link(40))),
+            TalkLog.rows(listOf(a, b, c), listOf(link(40), link(25), link(5))),
+        )
+        assertEquals(emptyList<TalkRow>(), TalkLog.rows(emptyList(), emptyList()))
+    }
+
+    @Test
     fun runningCallMixesUserWordsWithCaptions() {
         val talk = listOf(line("old", 1), line("u1", 10, user = true), line("a1", 12), line("u2", 20, user = true))
         val captions = listOf(TalkLine("", false, "live 1", 11), TalkLine("", false, "live 2", 21))

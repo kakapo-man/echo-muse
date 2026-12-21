@@ -1,6 +1,6 @@
 package jp.nuits.echomuse.skills
 
-import jp.nuits.echomuse.protocol.SharedItem
+import jp.nuits.echomuse.protocol.SharedEntry
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -43,7 +43,7 @@ data class DisplayCard(
     val items: List<String> = emptyList(),
     val choices: List<String> = emptyList(),
     /** Items, by index, that open something when tapped. */
-    val links: Map<Int, SharedItem> = emptyMap(),
+    val links: Map<Int, SharedEntry> = emptyMap(),
     val id: Long = 0L,
 )
 

@@ -5,6 +5,12 @@ import org.json.JSONObject
 /** One thing said in a voice conversation. [id] is empty for words of the running call that have no stored row yet. */
 data class TalkLine(val id: String, val fromUser: Boolean, val text: String, val atMs: Long)
 
+/** The conversation as it is laid out: runs of text, with things to open in between. */
+sealed interface TalkRow {
+    data class Text(val lines: List<TalkLine>) : TalkRow
+    data class Link(val entry: SharedEntry) : TalkRow
+}
+
 /** The conversation held on this device. Chats on the phone are left out: anyone in the room can see the screen. */
 object TalkLog {
     private const val MAX_LINES = 60
@@ -33,6 +39,17 @@ object TalkLog {
 
     /** What was said before the call that began at [callStartMs]. */
     fun before(talk: List<TalkLine>, callStartMs: Long): List<TalkLine> = talk.filter { it.atMs < callStartMs }
+
+    fun rows(lines: List<TalkLine>, links: List<SharedEntry>): List<TalkRow> {
+        val rows = ArrayList<TalkRow>()
+        val open = links.sortedBy { it.item.atMs }.toMutableList()
+        for (line in lines) {
+            while (open.isNotEmpty() && open.first().item.atMs < line.atMs) rows.add(TalkRow.Link(open.removeAt(0)))
+            val last = rows.lastOrNull()
+            if (last is TalkRow.Text) rows[rows.lastIndex] = TalkRow.Text(last.lines + line) else rows.add(TalkRow.Text(listOf(line)))
+        }
+        return rows + open.map { TalkRow.Link(it) }
+    }
 
     /** The running call: the user's words from the chat, Muse's from its live captions, which come first. */
     fun current(talk: List<TalkLine>, captions: List<TalkLine>, callStartMs: Long): List<TalkLine> =

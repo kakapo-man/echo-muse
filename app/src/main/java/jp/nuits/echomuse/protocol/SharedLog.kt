@@ -9,6 +9,9 @@ data class SharedItem(val kind: Kind, val ref: String, val title: String, val at
     enum class Kind { IMAGE, SOUND, VIDEO }
 }
 
+/** An item with the small copy of its picture, once there is one. */
+data class SharedEntry(val item: SharedItem, val thumb: File?)
+
 /** The latest [SharedItem]s of one owner, kept in [file] across restarts. Only names and paths are stored. */
 class SharedLog(private val file: File) {
     /** Newest first; empty for any other owner than the one who made them. */
