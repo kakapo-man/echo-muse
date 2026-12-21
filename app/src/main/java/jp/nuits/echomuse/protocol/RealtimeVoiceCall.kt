@@ -241,6 +241,8 @@ internal class RealtimeVoiceCall(
     private val session: LinkSession,
     private val deviceId: String,
     private val silenceTimer: CallSilenceTimer,
+    /** Muse still works on what was asked, although the conversation itself rests. */
+    private val busyElsewhere: () -> Boolean = { false },
     private val screen: Boolean = true,
     private val halfDuplex: Boolean = true,
     private val overallTimeoutSec: Double = 300.0,
@@ -848,7 +850,7 @@ internal class RealtimeVoiceCall(
                 return
             }
             val thinking = synchronized(lock) { working || activeTurns.isNotEmpty() }
-            if (ready.isCompleted && silenceTimer.expired(thinking || heldByServer || isSpeakingOrResponseOpen())) {
+            if (ready.isCompleted && silenceTimer.expired(thinking || busyElsewhere() || heldByServer || isSpeakingOrResponseOpen())) {
                 stopRequested.complete("idle_timeout")
                 return
             }

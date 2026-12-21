@@ -133,9 +133,6 @@ enum class ErrorSeverity {
 /** A picture from Muse shown over the whole screen. */
 class ShownImage(val bitmap: Bitmap, val caption: String, val id: Long, /** Of a document, read by scrolling. */ val pages: List<Bitmap> = emptyList())
 
-/** The browser Muse works in, as a picture that is replaced after each step. */
-class BrowserView(val task: BrowserTask, val picture: Bitmap?)
-
 data class EchoMuseUiState(
     val initialized: Boolean = false,
     val hasMicPermission: Boolean = false,
@@ -178,7 +175,9 @@ data class EchoMuseUiState(
     val card: DisplayCard? = null,
     val cardAnswer: CardAnswer? = null,
     val image: ShownImage? = null,
-    val browser: BrowserView? = null,
+    /** What Muse does in its browser for someone at this device. */
+    val browser: BrowserTask? = null,
+    val activityHere: Boolean = false,
     val weather: WeatherReport? = null,
     val nightDimEnabled: Boolean = false,
     val videoCallEnabled: Boolean = false,
@@ -192,6 +191,9 @@ data class EchoMuseUiState(
     val setupOverrideStep: Int? = null, // null = automatic, 1 = Token step, 2 = BLE Pairing step
     val postHangupGuardUntilElapsedMs: Long = 0L,
 ) {
+    /** Muse still works on something asked for at this device. */
+    val workingHere: Boolean get() = (activity != null && activityHere) || browser?.finished == false
+
     val effectiveStage: ScreenStage
         get() = when {
             callPhase != CallPhase.IDLE -> ScreenStage.CALL
@@ -440,50 +442,30 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     }
 
-    private val browserTask = MutableStateFlow<BrowserTask?>(null)
     private var browserJob: Job? = null
-    private var hiddenBrowserTask: String? = null
+    private var browserEndJob: Job? = null
 
     @Synchronized
     private fun followBrowser(task: BrowserTask) {
-        if (task.id == hiddenBrowserTask) return
+        val before = _state.value.browser
         // Old tasks come again with the history.
-        val known = _state.value.browser?.task?.id == task.id || browserTask.value?.id == task.id
-        if (!known && (task.finished || System.currentTimeMillis() - task.updatedAtMs > BROWSER_QUIET_MS)) return
-        browserTask.value = task
-        if (browserJob?.isActive == true) return
-        browserJob = scope.launch {
-            launch { pollBrowser() }
-            var shot: String? = null
-            // Steps that pass during a download are skipped.
-            browserTask.collect { now ->
-                if (now == null) return@collect
-                var picture = _state.value.browser?.takeIf { it.task.id == now.id }?.picture
-                if (now.screenshot != null && now.screenshot != shot) try {
-                    picture = decodeForScreen(readVmFile(now.screenshot, MAX_IMAGE_BYTES)) ?: picture
-                    shot = now.screenshot
-                } catch (e: java.io.IOException) {
-                    Log.w(TAG, "browser picture: ${e.message}")
-                }
-                if (now.id == hiddenBrowserTask) return@collect
-                _state.update { s ->
-                    val large = s.image?.takeIf { it.id == BROWSER_IMAGE_ID && picture != null }
-                    s.copy(browser = BrowserView(now, picture), image = if (large != null) ShownImage(picture!!, now.title, BROWSER_IMAGE_ID) else s.image)
-                }
-                this@launch.launch {
-                    delay(if (now.finished) BROWSER_DONE_MS else BROWSER_QUIET_MS)
-                    if (browserTask.value == now) endBrowser()
-                }
-            }
+        if (before?.id != task.id && (task.finished || System.currentTimeMillis() - task.updatedAtMs > BROWSER_QUIET_MS)) return
+        _state.update { it.copy(browser = task) }
+        if (_state.value.image?.id == BROWSER_IMAGE_ID && task.screenshot != before?.screenshot) enlargeBrowser()
+        if (browserJob?.isActive != true) browserJob = scope.launch { pollBrowser() }
+        browserEndJob?.cancel()
+        browserEndJob = scope.launch {
+            delay(if (task.finished) BROWSER_DONE_MS else BROWSER_QUIET_MS)
+            endBrowser()
         }
     }
 
     /** Asks for the task again when the feed brings nothing new. */
     private suspend fun pollBrowser() {
         while (true) {
-            val before = browserTask.value
+            val before = _state.value.browser
             delay(BROWSER_POLL_MS)
-            if (browserTask.value != before || before?.finished != false) continue
+            if (_state.value.browser != before || before?.finished != false) continue
             val link = activeControlLink.get()?.takeIf { it.session.isReadyAndOpen } ?: continue
             try {
                 ChatFeed.history(link.session, 30).filter { it.optJSONObject("payload")?.optString("kind") == "browser_task" }
@@ -496,25 +478,32 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 
     @Synchronized
     private fun endBrowser() {
-        browserTask.value = null
         _state.update { it.copy(browser = null) }
         browserJob?.cancel()
-        browserJob = null
     }
 
-    /** Closed by the user: it stays closed for the rest of this task. */
-    fun hideBrowser() {
-        hiddenBrowserTask = _state.value.browser?.task?.id
-        endBrowser()
-    }
-
-    fun enlargeBrowser() = _state.update { s ->
-        val picture = s.browser?.picture ?: return@update s
-        s.copy(image = ShownImage(picture, s.browser.task.title, BROWSER_IMAGE_ID))
+    /** Shows the page Muse looks at; while it is open, it follows Muse. */
+    fun enlargeBrowser() {
+        val task = _state.value.browser ?: return
+        val path = task.screenshot ?: return
+        val opening = _state.value.image?.id != BROWSER_IMAGE_ID
+        scope.launch {
+            val picture = try {
+                decodeForScreen(readVmFile(path, MAX_IMAGE_BYTES))
+            } catch (e: java.io.IOException) {
+                Log.w(TAG, "browser picture: ${e.message}")
+                null
+            } ?: return@launch
+            // Closed again, or a newer page is on its way.
+            _state.update { s ->
+                if (s.browser?.id != task.id || s.browser.screenshot != path || (!opening && s.image?.id != BROWSER_IMAGE_ID)) s
+                else s.copy(image = ShownImage(picture, task.title, BROWSER_IMAGE_ID))
+            }
+        }
     }
 
     private const val BROWSER_IMAGE_ID = -1L
-    private const val BROWSER_DONE_MS = 20_000L
+    private const val BROWSER_DONE_MS = 8_000L
     private const val BROWSER_QUIET_MS = 180_000L
     private const val BROWSER_POLL_MS = 6_000L
 
@@ -785,13 +774,14 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             is ChatInbox.Update.Approval -> _state.update {
                 if (ownerKey != null && it.pairedOwnerKey != ownerKey) it else it.copy(approvalPending = update.pending)
             }
-            is ChatInbox.Update.Status -> _state.update {
+            is ChatInbox.Update.Status -> _state.updateAndGet {
                 if (ownerKey != null && it.pairedOwnerKey != ownerKey) it
                 else it.copy(
                     approvalPending = update.needsApproval,
                     activity = update.activity?.let { a -> a.copy(text = sanitizeDisplayText(a.text).trim()) },
+                    activityHere = update.fromHere,
                 )
-            }
+            }.let { Log.i(TAG, "activity ${update.activity?.code ?: "none"} fromHere=${update.fromHere} call=${it.callPhase}") }
             is ChatInbox.Update.Message -> {
                 // What Muse says in a call is already on the call screen; a reminder is not.
                 val shown = update.scheduled || _state.value.callPhase == CallPhase.IDLE
@@ -806,7 +796,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             }
             is ChatInbox.Update.Browser -> {
                 val task = update.task
-                Log.i(TAG, "browser task v${task.version} step=${task.steps} finished=${task.finished} picture=${task.screenshot != null} fromHere=${update.fromHere}")
+                Log.i(TAG, "browser task step=${task.steps} finished=${task.finished} picture=${task.screenshot != null} fromHere=${update.fromHere}")
                 if (update.fromHere) followBrowser(task)
             }
             ChatInbox.Update.Answer -> Log.i(TAG, "chat answer to the owner, not shown")
@@ -1595,6 +1585,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                         screen = true,
                         halfDuplex = true,
                         silenceTimer = silenceTimer,
+                        busyElsewhere = { _state.value.workingHere },
                         overallTimeoutSec = 300.0,
                         onRemoteCleanupFailed = { failedCallId, bodyBytes ->
                             enqueuePendingEndCall(ownerKey, failedCallId, bodyBytes)

@@ -22,8 +22,10 @@ import android.graphics.SurfaceTexture
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaPlayer
+import android.widget.ProgressBar
+import android.content.res.ColorStateList
 import jp.nuits.echomuse.service.ShownImage
-import jp.nuits.echomuse.service.BrowserView
+import jp.nuits.echomuse.protocol.BrowserTask
 import jp.nuits.echomuse.protocol.TalkRow
 import jp.nuits.echomuse.protocol.SharedItem
 import jp.nuits.echomuse.protocol.SharedEntry
@@ -276,8 +278,9 @@ class MainActivity : Activity() {
     private lateinit var imagePanel: FrameLayout
     private lateinit var pagesView: ScrollView
     private var renderedImage: ShownImage? = null
-    private lateinit var browserPanel: FrameLayout
-    private lateinit var browserPicture: ImageView
+    private lateinit var browserPanel: LinearLayout
+    private lateinit var browserSpinner: ProgressBar
+    private lateinit var browserOpen: TextView
     private lateinit var browserText: TextView
     private lateinit var imageView: ImageView
     private lateinit var imageCaption: TextView
@@ -362,7 +365,7 @@ class MainActivity : Activity() {
         private val DATE_FMT = DateTimeFormatter.ofPattern("M月d日　EEEE", Locale.JAPANESE)
         private const val REQ_PERMISSIONS = 2001
         private const val STRETCH_MS = 4_900L // the waking clip once
-        private const val BROWSER_TEXT_HEIGHT = 104
+        private const val BROWSER_HEIGHT = 76
         private const val CLIP_SETTLE_MS = 600L // a pause between two sentences is no reason to switch
     }
 
@@ -485,7 +488,7 @@ class MainActivity : Activity() {
         }
         val assets = st.avatarAssets
         return when {
-            st.activity != null -> workClip(st.activity, assets)
+            st.activity != null || st.workingHere -> workClip(st.activity, assets)
             now < stretchUntil -> assets.extraClips[AvatarSync.CLIP_LEVEL_UP].takeIf { celebrating } ?: assets.wakingClip
             else -> null
         } ?: assets.idleClip
@@ -688,27 +691,27 @@ class MainActivity : Activity() {
         rootFrame.addView(standbyContainer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         rootFrame.addView(callContainer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         rootFrame.addView(setupContainer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        browserPanel = FrameLayout(this).apply {
-            background = roundedBg(0xFF1B2447.toInt(), 20f)
-            clipToOutline = true
+        browserPanel = LinearLayout(this).apply {
+            background = roundedBg(0xF21B2447.toInt(), 24f)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(16, 0, 12, 0)
             visibility = View.GONE
-            contentDescription = "作業中の画面を大きく見る"
-            setOnClickListener { EchoMuseRuntime.enlargeBrowser() }
-            browserPicture = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_START }
-            addView(browserPicture, MATCH_PARENT, MATCH_PARENT)
-            browserText = label("", 18).apply {
+            browserSpinner = ProgressBar(context).apply { indeterminateTintList = ColorStateList.valueOf(0xFFA78BFA.toInt()) }
+            addView(browserSpinner, LinearLayout.LayoutParams(36, 36).apply { marginEnd = 14 })
+            browserText = label("", 18, true).apply {
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                setPadding(16, 6, 16, 8)
-                maxLines = 3
+                maxLines = 2
                 ellipsize = android.text.TextUtils.TruncateAt.END
             }
-            addView(browserText, FrameLayout.LayoutParams(MATCH_PARENT, BROWSER_TEXT_HEIGHT, Gravity.BOTTOM))
-            addView(
-                roundButton(R.drawable.ic_close, "作業中の画面を閉じる") { EchoMuseRuntime.hideBrowser() }.apply { background = roundedBg(0xCC101830.toInt(), 27f) },
-                FrameLayout.LayoutParams(54, 54, Gravity.TOP or Gravity.END).apply { setMargins(0, 8, 8, 0) },
-            )
+            addView(browserText, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            browserOpen = label("見る", 18, true).apply {
+                background = roundedBg(0xFF39415F.toInt(), 24f)
+                contentDescription = "Muse が見ているページを見る"
+                setOnClickListener { EchoMuseRuntime.enlargeBrowser() }
+            }
+            addView(browserOpen, LinearLayout.LayoutParams(76, 52).apply { marginStart = 10 })
         }
-        rootFrame.place(browserPanel, 596, 48, 348, 174 + BROWSER_TEXT_HEIGHT)
+        rootFrame.place(browserPanel, 596, 8, 348, BROWSER_HEIGHT)
         rootFrame.place(cardPanel, 486, 16, 458, 448)
         imagePanel = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -1220,6 +1223,7 @@ class MainActivity : Activity() {
         val sig = when {
             st.callPhase == CallPhase.CONNECTING || st.callPhase == CallPhase.WAKING_VM ->
                 PerimeterFrameView.SignalMode.CONNECTING
+            st.callPhase == CallPhase.LISTENING && st.workingHere -> PerimeterFrameView.SignalMode.THINKING
             st.callPhase == CallPhase.LISTENING -> PerimeterFrameView.SignalMode.LISTENING
             st.callPhase == CallPhase.THINKING -> PerimeterFrameView.SignalMode.THINKING
             st.callPhase == CallPhase.SPEAKING -> PerimeterFrameView.SignalMode.SPEAKING
@@ -1272,19 +1276,19 @@ class MainActivity : Activity() {
         pagesView.scrollTo(0, 0)
     }
 
-    /** Over the avatar, so the weather, the words of the call and the buttons stay in view. */
-    private fun renderBrowser(browser: BrowserView?, stage: ScreenStage) {
-        val visible = browser != null && stage != ScreenStage.SETUP
+    /** Beside the avatar, which works meanwhile. The page itself is shown only when asked for. */
+    private fun renderBrowser(task: BrowserTask?, stage: ScreenStage) {
+        val visible = task != null && stage != ScreenStage.SETUP
         browserPanel.visibility = if (visible) View.VISIBLE else View.GONE
-        if (browser == null || !visible) return
-        val (x, y, w) = if (stage == ScreenStage.CALL) Triple(24, 78, 432) else Triple(596, 48, 348)
+        if (task == null || !visible) return
+        val (x, y, w) = if (stage == ScreenStage.CALL) Triple(30, 372, 420) else Triple(596, 8, 348)
         (browserPanel.layoutParams as FrameLayout.LayoutParams).let {
-            if (it.leftMargin != x) browserPanel.layoutParams = FrameLayout.LayoutParams(w, w / 2 + BROWSER_TEXT_HEIGHT).apply { leftMargin = x; topMargin = y }
+            if (it.leftMargin != x) browserPanel.layoutParams = FrameLayout.LayoutParams(w, BROWSER_HEIGHT).apply { leftMargin = x; topMargin = y }
         }
-        browserPicture.setImageBitmap(browser.picture)
-        val task = browser.task
-        val text = (if (task.finished) "調べ終わりました" else "調べています") + "  ${task.steps}手目\n" +
-            listOf(task.site, task.title).filter { it.isNotEmpty() }.joinToString("\n")
+        browserSpinner.visibility = if (task.finished) View.GONE else View.VISIBLE
+        browserOpen.visibility = if (task.screenshot != null) View.VISIBLE else View.GONE
+        val state = if (task.finished) "検索が終わりました" else "検索中" + if (task.steps > 0) "  ${task.steps}手目" else ""
+        val text = state + "\n" + task.title.ifEmpty { task.site }.ifEmpty { "ページを開いています" }
         if (browserText.text.toString() != text) browserText.text = text
     }
 
@@ -1323,7 +1327,7 @@ class MainActivity : Activity() {
         pinnedNoticeView.text = st.pinnedNotice
         pinnedNoticeView.visibility = if (st.pinnedNotice.isEmpty()) View.GONE else View.VISIBLE
         renderMessage(st)
-        activityView.visibility = if (st.activity != null) View.VISIBLE else View.GONE
+        activityView.visibility = if (st.activity != null && st.browser == null) View.VISIBLE else View.GONE
         activityView.text = st.activity?.text?.ifEmpty { "作業中" }
         linkStatusView.text = if (st.linkConnected) "" else st.linkStatusText
         weatherView.update(st.weather, LocalDateTime.now())
@@ -1364,6 +1368,9 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun workLabel(st: EchoMuseUiState): String =
+        st.activity?.text?.ifEmpty { null } ?: if (st.browser?.finished == false) "検索しています" else if (st.workingHere) "作業しています" else "考えています"
+
     private fun renderCall(st: EchoMuseUiState) {
         callName.text = st.museName
         callMode.text = when {
@@ -1371,13 +1378,13 @@ class MainActivity : Activity() {
             st.liveVideoActive -> "映像通話  •  LIVE"
             else -> "映像通話"
         }
-        val countdown = st.callPhase == CallPhase.LISTENING && st.hangupSeconds > 0
+        val countdown = st.callPhase == CallPhase.LISTENING && st.hangupSeconds > 0 && !st.workingHere
         callHeaderText.setTextColor(if (countdown) 0xFFFFD38A.toInt() else mint)
         callHeaderText.text = when (st.callPhase) {
             CallPhase.CONNECTING -> "接続中"
             CallPhase.WAKING_VM -> "起動しています（通常5〜15秒）"
-            CallPhase.LISTENING -> if (countdown) "あと${st.hangupSeconds}秒で終了　話すと続きます" else "聞いています"
-            CallPhase.THINKING -> st.activity?.text?.ifEmpty { null } ?: "考えています"
+            CallPhase.LISTENING -> if (st.workingHere) workLabel(st) else if (countdown) "あと${st.hangupSeconds}秒で終了　話すと続きます" else "聞いています"
+            CallPhase.THINKING -> workLabel(st)
             CallPhase.SPEAKING -> "${st.museName} が話しています"
             CallPhase.IDLE -> ""
         }
@@ -1398,7 +1405,7 @@ class MainActivity : Activity() {
         val clip = if (st.videoCallEnabled) null else when (st.callPhase) {
             CallPhase.CONNECTING, CallPhase.WAKING_VM -> assets.wakingClip
             CallPhase.THINKING -> workClip(st.activity, assets)
-            CallPhase.LISTENING -> if (st.activity != null) workClip(st.activity, assets) else assets.idleClip
+            CallPhase.LISTENING -> if (st.workingHere) workClip(st.activity, assets) else assets.idleClip
             CallPhase.SPEAKING -> assets.extraClips[AvatarSync.CLIP_CALL_IDLE] ?: assets.idleClip
             else -> assets.idleClip
         }
@@ -1419,7 +1426,7 @@ class MainActivity : Activity() {
         val (newLinks, oldLinks) = st.shared.partition { it.item.atMs >= st.callStartedAtMs }
         val past = TalkLog.rows(TalkLog.before(st.talk, st.callStartedAtMs), oldLinks)
         val current = TalkLog.rows(TalkLog.current(st.talk, st.callLines, st.callStartedAtMs), newLinks).ifEmpty {
-            if (st.callPhase == CallPhase.LISTENING) listOf(TalkRow.Text(listOf(TalkLine("", false, "どうぞ、お話しください。", 0L)))) else emptyList()
+            if (st.callPhase == CallPhase.LISTENING && !st.workingHere) listOf(TalkRow.Text(listOf(TalkLine("", false, "どうぞ、お話しください。", 0L)))) else emptyList()
         }
         if (past != renderedPast || current != renderedCurrent) {
             if (past != renderedPast) showTalk(pastTalk, renderedPast, past, isPast = true)

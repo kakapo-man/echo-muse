@@ -70,15 +70,15 @@ class ChatInboxTest {
     fun browserTasksBelongToTheDeviceSpokenToLast() {
         val here = ChatInbox { "echo" }
         fun user(device: String) = here.feed(JSONObject("""{"event":"message.user","ts_ms":1,"payload":{"message_id":"u$device","chat_context":{"device_id":"$device"}}}"""), 0)
-        fun task(id: String, version: Int, state: String) = here.feed(
+        fun task(id: String, updated: Int, state: String) = here.feed(
             JSONObject(
-                """{"event":"delta.presentation","ts_ms":2,"payload":{"id":"$id","kind":"browser_task","data":{"version":$version,"display_state":"$state","step_count":3,"updated_at_ms":9,
+                """{"event":"delta.presentation","ts_ms":2,"payload":{"id":"$id","kind":"browser_task","data":{"version":6,"display_state":"$state","step_count":3,"updated_at_ms":$updated,
                 "current_site":{"domain":"a.jp","page_title":"題"},"latest_screenshot":{"url":"sandbox://workspace/.b/1.jpg"}}}}""",
             ),
             0,
         )
-        fun shown(id: String, version: Long, finished: Boolean, fromHere: Boolean) =
-            Update.Browser(BrowserTask(id, version, finished, "a.jp", "題", 3, "workspace/.b/1.jpg", 9), fromHere)
+        fun shown(id: String, updated: Long, finished: Boolean, fromHere: Boolean) =
+            Update.Browser(BrowserTask(id, finished, "a.jp", "題", 3, "workspace/.b/1.jpg", updated), fromHere)
         user("echo")
         assertEquals(shown("t1", 1, false, true), task("t1", 1, "running"))
         assertNull(task("t1", 1, "running"))

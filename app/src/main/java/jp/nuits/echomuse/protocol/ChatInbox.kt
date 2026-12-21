@@ -20,7 +20,6 @@ data class MuseActivity(val code: String, val text: String)
 /** Muse at work in the browser of its own machine. [screenshot] is a path there. */
 data class BrowserTask(
     val id: String,
-    val version: Long,
     val finished: Boolean,
     val site: String,
     val title: String,
@@ -40,8 +39,8 @@ class ChatInbox(private val deviceId: () -> String? = { null }) {
         data class Message(val message: ChatMessage, val scheduled: Boolean = false) : Update
         data class Approval(val pending: Boolean) : Update
 
-        /** [activity] is null while Muse is not working. */
-        data class Status(val needsApproval: Boolean, val activity: MuseActivity?) : Update
+        /** [activity] is null while Muse is not working. [fromHere]: the owner last spoke to this device. */
+        data class Status(val needsApproval: Boolean, val activity: MuseActivity?, val fromHere: Boolean = false) : Update
 
         /**
          * Something Muse shows beside its words, such as a picture it made: [imagePath] on Muse's machine, or [text]
@@ -62,7 +61,7 @@ class ChatInbox(private val deviceId: () -> String? = { null }) {
     private var lastUserAtMs = Long.MIN_VALUE / 2
     private var lastUserHere = false
 
-    /** Whether a browser task began here, and its latest version seen. */
+    /** Whether a browser task began here, and the time of its latest state seen. Its version stays the same. */
     private val browserTasks = LinkedHashMap<String, Pair<Boolean, Long>>()
 
     fun feed(event: JSONObject, nowMs: Long): Update? {
@@ -74,7 +73,7 @@ class ChatInbox(private val deviceId: () -> String? = { null }) {
             "agent.status" -> payload.optString("activity_code").takeIf { it.isNotEmpty() }
                 ?.let { code ->
                     val working = code !in RESTING_CODES
-                    Update.Status(code == "needs_approval", if (working) MuseActivity(code, payload.text("activity_text").orEmpty()) else null)
+                    Update.Status(code == "needs_approval", if (working) MuseActivity(code, payload.text("activity_text").orEmpty()) else null, lastUserHere)
                 }
             "delta.presentation" -> {
                 if (payload.text("kind") == "browser_task") return browser(payload, at)
@@ -137,26 +136,26 @@ class ChatInbox(private val deviceId: () -> String? = { null }) {
         }
     }
 
-    /** The same task comes again with a higher version after each step. */
+    /** The same task comes again after each step. */
     private fun browser(payload: JSONObject, at: Long): Update? {
         val data = payload.optJSONObject("data") ?: return null
         val id = payload.text("id") ?: return null
-        val version = data.optLong("version")
+        val updated = data.optLong("updated_at_ms", at)
         val known = browserTasks[id]
-        if (known != null && version <= known.second) return null
+        if (known != null && updated <= known.second) return null
         val fromHere = known?.first ?: lastUserHere
-        browserTasks[id] = fromHere to version
+        browserTasks[id] = fromHere to updated
         while (browserTasks.size > MAX_IDS) browserTasks.remove(browserTasks.keys.first())
         val site = data.optJSONObject("current_site")
         return Update.Browser(
             BrowserTask(
-                id, version,
+                id,
                 finished = data.text("display_state") in FINISHED_STATES,
                 site = site?.text("domain").orEmpty(),
                 title = site?.text("page_title").orEmpty(),
                 steps = data.optInt("step_count"),
                 screenshot = data.optJSONObject("latest_screenshot")?.text("url")?.let(::vmPath),
-                updatedAtMs = data.optLong("updated_at_ms", at),
+                updatedAtMs = updated,
             ),
             fromHere,
         )
