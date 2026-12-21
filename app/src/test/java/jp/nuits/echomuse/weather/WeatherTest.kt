@@ -25,6 +25,13 @@ class WeatherTest {
     }
 
     @Test
+    fun everyDescribedCodeHasAPicture() {
+        val missing = (0..99).filter { WeatherSources.describe(it) != "--" && WeatherSources.sky(it) == null }
+        assertEquals(emptyList<Int>(), missing)
+        assertNull(WeatherSources.sky(-1))
+    }
+
+    @Test
     fun locationMustBeInJapan() {
         val ok = WeatherSources.parseIpLocation("""{"success":true,"country_code":"JP","city":"Tokyo","latitude":35.68,"longitude":139.76}""")!!
         assertEquals(WeatherPlace("Tokyo", 35.68, 139.76), ok)

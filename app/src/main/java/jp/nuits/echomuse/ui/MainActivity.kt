@@ -339,8 +339,6 @@ class MainActivity : Activity() {
         private val DATE_FMT = DateTimeFormatter.ofPattern("M月d日　EEEE", Locale.JAPANESE)
         private const val REQ_PERMISSIONS = 2001
         private const val STRETCH_MS = 4_900L // the waking clip once
-        private const val WEATHER_SHORT = 166
-        private const val WEATHER_TALL = 268
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -365,7 +363,7 @@ class MainActivity : Activity() {
                 updateClockText()
                 walk.tick(standbyContainer.isShown && hasWindowFocus() && settingsOverlay.visibility != View.VISIBLE,
                     EchoMuseRuntime.state.value.nightDimEnabled)
-                weatherView.update(EchoMuseRuntime.state.value.weather, LocalDateTime.now())
+                EchoMuseRuntime.state.value.let { weatherView.update(it.weather, LocalDateTime.now(), it.nightDimEnabled) }
                 if (resumed && standbyContainer.isShown && SystemClock.uptimeMillis() >= nextStretch) {
                     renderState(EchoMuseRuntime.state.value)
                 }
@@ -403,7 +401,6 @@ class MainActivity : Activity() {
 
     private fun renderNowPlaying(now: NowPlaying?) {
         nowPlayingPanel.visibility = if (now == null) View.GONE else View.VISIBLE
-        fitWeather()
         if (now == null) {
             nowPlayingArt.setImageDrawable(null)
             return
@@ -465,14 +462,6 @@ class MainActivity : Activity() {
 
     private fun workClip(activity: MuseActivity?, assets: AvatarAssets): File? =
         assets.extraClips[AvatarSync.CLIP_MAKING].takeIf { activity?.code == AvatarSync.CLIP_MAKING } ?: assets.workingClip
-
-    /** The chart uses the whole column unless a song or a note needs the row below it. */
-    private fun fitWeather() {
-        val shared = nowPlayingPanel.visibility == View.VISIBLE || pinnedNoticeView.visibility == View.VISIBLE
-        val height = if (shared) WEATHER_SHORT else WEATHER_TALL
-        val params = weatherView.layoutParams
-        if (params.height != height) weatherView.layoutParams = params.apply { this.height = height }
-    }
 
     private fun openWeather() {
         try {
@@ -764,7 +753,7 @@ class MainActivity : Activity() {
                 visibility = View.GONE
                 setOnClickListener { openWeather() }
             }
-            place(weatherView, 0, 108, 540, WEATHER_TALL)
+            place(weatherView, 0, 108, 540, 168)
             nowPlayingPanel = buildNowPlayingPanel()
             place(nowPlayingPanel, 0, 284, 540, 92)
             // A note from Muse covers the song until it is cleared; the weather stays visible.
@@ -1217,12 +1206,11 @@ class MainActivity : Activity() {
         }
         pinnedNoticeView.text = st.pinnedNotice
         pinnedNoticeView.visibility = if (st.pinnedNotice.isEmpty()) View.GONE else View.VISIBLE
-        fitWeather()
         renderMessage(st)
         activityView.visibility = if (st.activity != null) View.VISIBLE else View.GONE
         activityView.text = st.activity?.text?.ifEmpty { "作業中" }
         linkStatusView.text = if (st.linkConnected) "" else st.linkStatusText
-        weatherView.update(st.weather, LocalDateTime.now())
+        weatherView.update(st.weather, LocalDateTime.now(), st.nightDimEnabled)
         val hasAvatar = st.errorSeverity == ErrorSeverity.NONE && st.avatarAssets.hasAnyMedia
         standbyPrimaryTitle.visibility = if (hasAvatar) View.GONE else View.VISIBLE
         if (hasAvatar) {

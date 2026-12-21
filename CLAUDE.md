@@ -42,7 +42,7 @@ README は Windows 前提（`gradlew.bat`, `pwsh`）だが、ここでは **WSL�
 | `weather.set_place` | 天気を名古屋市にして | 省略時は IP アドレスから現在地を推定 |
 | `weather.open` | 天気を詳しく見せて | Yahoo!天気アプリ（`jp.co.yahoo.android.weather.type1`）があればそれ、なければ市のページ |
 
-再生中の曲（`ui/NowPlaying.kt`）: 待機画面の天気の下に、曲名・アーティスト・ジャケット・前/停止/次のボタンを出す。全アプリと Bluetooth（iPhone）の MediaSession を読むので「通知へのアクセス」が必要。一時停止から約2分で消える。Muse のメモは同じ場所に優先して出る。天気は常に表示（曲やメモがない時は縦に広がる）。
+再生中の曲（`ui/NowPlaying.kt`）: 待機画面の天気の下に、曲名・アーティスト・ジャケット・前/停止/次のボタンを出す。全アプリと Bluetooth（iPhone）の MediaSession を読むので「通知へのアクセス」が必要。一時停止から約2分で消える。Muse のメモは同じ場所に優先して出る。天気は常に表示。
 
 Muse からのメッセージ（`protocol/ChatFeed.kt`, `ChatInbox.kt`）: `/chat/subscribe` を購読し、Muse が自発的に送ったものだけを出す。最新の1件を Muse の下のチャット欄に常に出し、右上の赤い印に新着の件数を出す。押すと最近20件の全文が開いて既読になる（アプリを起動し直すと消える）。スマホで打った質問への返事は、部屋の人に見えるので出さない。判定は返信先 ID、なければ直前90秒以内にユーザーの発言があるか。過去分は届かず、つないだ後の新着だけ。`agent.status` の `needs_approval` と `approvals.snapshot` で許可待ちも出す。本物での動作はユーザーが確認済み（ログ `EchoMuse` に `chat message` / `chat answer` と出る。本文は記録しない）。見本を出す: 上の ACTION_RUN_SKILL で name=`chat.event`、params にイベントの JSON。
 
@@ -60,7 +60,7 @@ Bluetooth で曲名は出るのに音が出ない時: `dumpsys bluetooth_manager
 話しかけずに試す（adb 専用。結果は logcat の `EchoMuse`）:
 `adb shell "am broadcast -n jp.nuits.echomuse/.service.AdminCommandReceiver -a jp.nuits.echomuse.ACTION_RUN_SKILL --es name display.show --es params '{\"title\":\"a\",\"body\":\"b\"}'"`
 
-天気（`weather/`, `ui/WeatherView.kt`）: 予報は Open-Meteo、現在地は ipwho.is（Echo に GPS もネットワーク測位もないため）、市町村コードは国土地理院、詳細ページは Yahoo。30分ごとに更新し、場所は `files/weather-place.json` に保存。Muse のメモ（`display.card`）がある間は天気の代わりにメモを出す。
+天気（`weather/`, `ui/WeatherView.kt`）: iOS の Yahoo!天気ウィジェットに合わせた表示（ユーザーの希望で画面の1/4まで。今は 540x168＝約20%で固定）。点線は24時間前の気温。夜間モードでは暗い色。予報は Open-Meteo、現在地は ipwho.is（Echo に GPS もネットワーク測位もないため）、市町村コードは国土地理院、詳細ページは Yahoo。30分ごとに更新し、場所は `files/weather-place.json` に保存。Muse のメモ（`display.card`）がある間は天気の代わりにメモを出す。
 
 調べて分かった制約:
 - 裏から他アプリを開くには `appops set jp.nuits.echomuse SYSTEM_ALERT_WINDOW allow` が必要（実機では許可済み。アプリを消して入れ直したらやり直す）。

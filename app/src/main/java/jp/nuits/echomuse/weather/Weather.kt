@@ -64,7 +64,7 @@ object WeatherSources {
         "https://api.open-meteo.com/v1/forecast?" + coordinates(place, "latitude", "longitude") +
             "&hourly=temperature_2m,precipitation_probability,weather_code" +
             "&daily=weather_code,temperature_2m_max,temperature_2m_min" +
-            "&timezone=Asia%2FTokyo&forecast_days=3"
+            "&timezone=Asia%2FTokyo&forecast_days=3&past_days=1"
 
     fun geocodeUrl(name: String): String =
         "https://geocoding-api.open-meteo.com/v1/search?count=1&language=ja&countryCode=JP&name=" +
@@ -137,6 +137,19 @@ object WeatherSources {
     private fun JSONArray.indices() = 0 until length()
 
     /** WMO weather code to a short Japanese word. */
+    enum class Sky { CLEAR, PARTLY, CLOUDY, RAIN, SNOW, THUNDER }
+
+    /** Which picture stands for a weather code; null when the service sent none. */
+    fun sky(code: Int): Sky? = when (code) {
+        0, 1 -> Sky.CLEAR
+        2 -> Sky.PARTLY
+        3, 45, 48 -> Sky.CLOUDY
+        in 51..67, in 80..82 -> Sky.RAIN
+        in 71..77, 85, 86 -> Sky.SNOW
+        in 95..99 -> Sky.THUNDER
+        else -> null
+    }
+
     fun describe(code: Int): String = when (code) {
         0, 1 -> "晴れ"
         2 -> "晴れ時々くもり"

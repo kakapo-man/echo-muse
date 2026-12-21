@@ -2,38 +2,44 @@ package jp.nuits.echomuse.ui
 
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.Typeface
 import android.view.View
+import jp.nuits.echomuse.weather.HourForecast
 import jp.nuits.echomuse.weather.WeatherReport
 import jp.nuits.echomuse.weather.WeatherSources
 import java.time.LocalDateTime
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
-/** Today's weather for the standby screen: a summary line and an hourly temperature and rain chart. */
+/**
+ * The next 24 hours like the Yahoo! weather widget on iOS: temperature with its highest and lowest hour, the
+ * temperature 24 hours earlier as a dashed line, and the weather and chance of rain every three hours.
+ */
 class WeatherView(context: Context) : View(context) {
     private var report: WeatherReport? = null
-    private var hour: LocalDateTime? = null
+    private var start: LocalDateTime? = null
+    private var night = false
 
-    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = WARM
         style = Paint.Style.STROKE
-        strokeWidth = 3f
         strokeJoin = Paint.Join.ROUND
         strokeCap = Paint.Cap.ROUND
     }
+    private val dashes = DashPathEffect(floatArrayOf(7f, 6f), 0f)
     private val path = Path()
 
-    /** Redraws only when the report or the hour changed; called every second by the clock. */
-    fun update(next: WeatherReport?, now: LocalDateTime) {
-        val nextHour = now.withMinute(0).withSecond(0).withNano(0)
-        if (next === report && nextHour == hour) return
+    /** Redraws only when something shown changed; called every second by the clock. [dark] suits the night mode. */
+    fun update(next: WeatherReport?, now: LocalDateTime, dark: Boolean) {
+        val from = now.withHour(now.hour / 3 * 3).withMinute(0).withSecond(0).withNano(0)
+        if (next === report && from == start && dark == night) return
         report = next
-        hour = nextHour
+        start = from
+        night = dark
         val today = next?.forecast?.day(now.toLocalDate())
         contentDescription = if (next == null || today == null) null else
             "${next.place.name}の天気 ${WeatherSources.describe(next.forecast.codeAt(now) ?: today.code)} " +
@@ -44,65 +50,150 @@ class WeatherView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         val r = report ?: return
-        val now = hour ?: return
-        val today = r.forecast.day(now.toLocalDate()) ?: return
-        val hours = r.forecast.upcoming(now, HOURS)
+        val from = start ?: return
+        val hours = r.forecast.upcoming(from, HOURS)
+        val ink = if (night) 0xFFE3E9F7.toInt() else 0xFF1C1C1E.toInt()
+        val soft = if (night) 0xFF8E9BBB.toInt() else 0xFF8A8A8E.toInt()
 
-        fill.color = 0x4D0A1536
-        canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), 22f, 22f, fill)
-
-        // Summary: city, weather, max / min, chance of rain
+        fill.color = if (night) 0xFF1B2447.toInt() else 0xF7FFFFFF.toInt()
+        canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), 26f, 26f, fill)
+        text.color = ink
+        text.textSize = 17f
         text.textAlign = Paint.Align.LEFT
-        var x = PAD
-        fun word(value: String, size: Float, color: Int, gap: Float, bold: Boolean = false) {
-            text.textSize = size
-            text.color = color
-            text.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            canvas.drawText(value, x, 31f, text)
-            x += text.measureText(value) + gap
-        }
-        word(r.place.name.take(9), 18f, SOFT, 12f)
-        word(WeatherSources.describe(r.forecast.codeAt(now) ?: today.code), 20f, Color.WHITE, 14f, true)
-        word("${today.max.roundToInt()}°", 21f, WARM, 6f, true)
-        word("${today.min.roundToInt()}°", 21f, COOL, 14f, true)
-        word("降水${r.forecast.rainPercentFrom(now)}%", 18f, SOFT, 0f)
-
-        if (hours.size < 2) return
-        val top = 66f
-        val bottom = height - 27f
-        val step = (width - 2 * PAD - 16f) / (hours.size - 1)
-        val lo = hours.minOf { it.temperature }
-        val span = (hours.maxOf { it.temperature } - lo).coerceAtLeast(4.0)
-        fun px(i: Int) = PAD + 8f + step * i
-        fun py(t: Double) = (bottom - 8f - (t - lo) / span * (bottom - top - 8f)).toFloat()
-
-        // Chance of rain as bars, full height = 100%
-        fill.color = 0x8C4FA8FF.toInt()
-        hours.forEachIndexed { i, h ->
-            val barTop = bottom - (bottom - top) * h.rainPercent.coerceIn(0, 100) / 100f
-            canvas.drawRoundRect(px(i) - step * .32f, barTop, px(i) + step * .32f, bottom, 3f, 3f, fill)
-        }
-        path.reset()
-        hours.forEachIndexed { i, h -> if (i == 0) path.moveTo(px(i), py(h.temperature)) else path.lineTo(px(i), py(h.temperature)) }
-        canvas.drawPath(path, line)
-
+        canvas.drawText(r.place.name.take(12), 20f, 25f, text)
         text.textAlign = Paint.Align.CENTER
-        text.typeface = Typeface.DEFAULT
-        text.textSize = 16f
-        for (i in hours.indices step LABEL_EVERY) {
-            text.color = Color.WHITE
-            canvas.drawText("${hours[i].temperature.roundToInt()}°", px(i), py(hours[i].temperature) - 9f, text)
-            text.color = SOFT
-            canvas.drawText("${hours[i].time.hour}時", px(i), height - 8f, text)
+        if (hours.size < 2) return
+
+        val earlier = r.forecast.upcoming(from.minusDays(1), HOURS).associateBy { it.time.plusDays(1) }
+        val all = hours.map { it.temperature } + earlier.values.map { it.temperature }
+        val lo = all.min()
+        val span = (all.max() - lo).coerceAtLeast(4.0)
+        val step = (width - 2 * SIDE) / (HOURS - 1)
+        fun px(h: HourForecast) = SIDE + step * java.time.Duration.between(from, h.time).toHours()
+        fun py(t: Double) = (BOTTOM - (t - lo) / span * (BOTTOM - TOP)).toFloat()
+
+        fun curve(points: List<HourForecast>, y: (HourForecast) -> Float) {
+            path.reset()
+            points.forEachIndexed { i, h -> if (i == 0) path.moveTo(px(h), y(h)) else path.lineTo(px(h), y(h)) }
+            canvas.drawPath(path, line)
+        }
+        line.color = soft
+        line.strokeWidth = 2f
+        line.pathEffect = dashes
+        curve(hours.filter { it.time in earlier }) { py(earlier.getValue(it.time).temperature) }
+        line.color = if (night) 0xFFC9D3EA.toInt() else 0xFF636366.toInt()
+        line.strokeWidth = 2.6f
+        line.pathEffect = null
+        curve(hours) { py(it.temperature) }
+
+        mark(canvas, hours.maxBy { it.temperature }, HOT, below = true, ::px, ::py)
+        mark(canvas, hours.minBy { it.temperature }, COLD, below = false, ::px, ::py)
+
+        for (h in hours) {
+            val x = px(h)
+            if (h.time.hour % 3 != 0) {
+                fill.color = soft
+                canvas.drawCircle(x, 106f, 1.6f, fill)
+                continue
+            }
+            text.color = ink
+            text.textSize = 15f
+            canvas.drawText("${h.time.hour}", x, 111f, text)
+            icon(canvas, x, 129f, h)
+            text.textSize = 14f
+            canvas.drawText("${h.rainPercent}%", x, 159f, text)
         }
     }
 
+    private fun mark(
+        canvas: Canvas, h: HourForecast, color: Int, below: Boolean,
+        px: (HourForecast) -> Float, py: (Double) -> Float,
+    ) {
+        val x = px(h)
+        val y = py(h.temperature)
+        fill.color = color
+        canvas.drawCircle(x, y, 5f, fill)
+        val center = x.coerceIn(SIDE + 8f, width - SIDE - 8f)
+        val middle = if (below) y + 19f else y - 19f
+        fill.alpha = 225
+        canvas.drawRoundRect(center - 25f, middle - 10f, center + 25f, middle + 10f, 10f, 10f, fill)
+        text.color = 0xFFFFFFFF.toInt()
+        text.textSize = 15f
+        canvas.drawText("${h.temperature.roundToInt()}°C", center, middle + 5.5f, text)
+    }
+
+    /** About 24 pixels wide, around ([x], [y]). */
+    private fun icon(canvas: Canvas, x: Float, y: Float, h: HourForecast) {
+        val dark = h.time.hour !in 6..17
+        when (WeatherSources.sky(h.code)) {
+            WeatherSources.Sky.CLEAR -> if (dark) moon(canvas, x, y, 10f) else sun(canvas, x, y, 11f)
+            WeatherSources.Sky.PARTLY -> {
+                if (dark) moon(canvas, x - 5f, y - 4f, 7f) else sun(canvas, x - 5f, y - 4f, 8f)
+                cloud(canvas, x + 3f, y + 4f, .8f)
+            }
+            WeatherSources.Sky.CLOUDY -> cloud(canvas, x, y, 1f)
+            WeatherSources.Sky.RAIN -> { cloud(canvas, x, y - 4f, .9f); drops(canvas, x, y + 6f) }
+            WeatherSources.Sky.SNOW -> {
+                cloud(canvas, x, y - 4f, .9f)
+                fill.color = 0xFF6FB7F2.toInt()
+                for (dx in intArrayOf(-6, 0, 6)) canvas.drawCircle(x + dx, y + 9f, 2.2f, fill)
+            }
+            WeatherSources.Sky.THUNDER -> {
+                cloud(canvas, x, y - 4f, .9f)
+                fill.color = 0xFFF5B62E.toInt()
+                path.reset()
+                path.moveTo(x + 2f, y + 1f); path.lineTo(x - 5f, y + 8f); path.lineTo(x, y + 8f)
+                path.lineTo(x - 2f, y + 14f); path.lineTo(x + 6f, y + 6f); path.lineTo(x + 1f, y + 6f)
+                path.close()
+                canvas.drawPath(path, fill)
+            }
+            null -> Unit
+        }
+    }
+
+    private fun sun(canvas: Canvas, x: Float, y: Float, r: Float) {
+        fill.color = 0xFFF08A3C.toInt()
+        path.reset()
+        for (i in 0 until 16) {
+            val a = Math.PI * i / 8
+            val d = if (i % 2 == 0) r else r * .74f
+            val sx = x + (d * cos(a)).toFloat()
+            val sy = y + (d * sin(a)).toFloat()
+            if (i == 0) path.moveTo(sx, sy) else path.lineTo(sx, sy)
+        }
+        path.close()
+        canvas.drawPath(path, fill)
+    }
+
+    private fun moon(canvas: Canvas, x: Float, y: Float, r: Float) {
+        fill.color = 0xFFF5BE41.toInt()
+        val bite = Path().apply { addCircle(x - r * .5f, y - r * .4f, r * .85f, Path.Direction.CW) }
+        path.reset()
+        path.addCircle(x, y, r, Path.Direction.CW)
+        path.op(bite, Path.Op.DIFFERENCE)
+        canvas.drawPath(path, fill)
+    }
+
+    private fun cloud(canvas: Canvas, x: Float, y: Float, s: Float) {
+        fill.color = 0xFFA9B4C6.toInt()
+        canvas.drawCircle(x - 5f * s, y + 1f * s, 5.5f * s, fill)
+        canvas.drawCircle(x + 1f * s, y - 2f * s, 7f * s, fill)
+        canvas.drawCircle(x + 7f * s, y + 2f * s, 4.5f * s, fill)
+        canvas.drawRoundRect(x - 10.5f * s, y, x + 11.5f * s, y + 6.5f * s, 3f * s, 3f * s, fill)
+    }
+
+    private fun drops(canvas: Canvas, x: Float, y: Float) {
+        line.color = 0xFF3F8FE8.toInt()
+        line.strokeWidth = 2.4f
+        for (dx in intArrayOf(-6, 0, 6)) canvas.drawLine(x + dx + 1.5f, y, x + dx - 1f, y + 6f, line)
+    }
+
     private companion object {
-        const val HOURS = 13
-        const val LABEL_EVERY = 3
-        const val PAD = 16f
-        const val SOFT = 0xFFD5DEF2.toInt()
-        const val WARM = 0xFFFFC27A.toInt()
-        const val COOL = 0xFF9CCBFF.toInt()
+        const val HOURS = 25
+        const val SIDE = 34f
+        const val TOP = 34f
+        const val BOTTOM = 90f
+        const val HOT = 0xFFCB3A32.toInt()
+        const val COLD = 0xFF2457CE.toInt()
     }
 }
