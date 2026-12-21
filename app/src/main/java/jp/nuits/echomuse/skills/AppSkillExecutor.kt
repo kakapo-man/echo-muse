@@ -39,8 +39,8 @@ interface SkillHost {
     fun playSound(path: String, title: String): String?
     fun stopSound()
 
-    /** Lets the user play the video again from the history. */
-    fun videoPlayed(videoId: String, title: String)
+    /** Something from YouTube has started. Lets the user play it again from the history. */
+    fun videoPlayed(videoId: String, title: String, withPicture: Boolean)
 }
 
 /**
@@ -56,6 +56,7 @@ class AppSkillExecutor(
         .build(),
 ) {
     private val musicPlayer = MusicAppPlayer(context)
+    private val newPipe = NewPipePlayer(context)
 
     fun run(name: String, params: JSONObject): JSONObject =
         when (val parsed = AppSkills.parse(name, params)) {
@@ -106,7 +107,7 @@ class AppSkillExecutor(
             })
             ok(JSONObject().put("note", "Stopwatch screen is open; the user taps Start."))
         }
-        is SkillAction.PlayYouTube -> playYouTube(action.query)
+        is SkillAction.PlayYouTube -> playYouTube(action.query, action.video)
         is SkillAction.PlaySound -> host.playSound(action.path, action.title)?.let { fail("failed: $it") } ?: ok()
         is SkillAction.Volume -> volume(action)
         is SkillAction.Media -> {
@@ -155,7 +156,7 @@ class AppSkillExecutor(
         return json
     }
 
-    private fun playYouTube(query: String): JSONObject {
+    private fun playYouTube(query: String, video: Boolean): JSONObject {
         val request = Request.Builder()
             .url(YouTubeSearch.searchUrl(query))
             .header("User-Agent", DESKTOP_UA)
@@ -166,14 +167,29 @@ class AppSkillExecutor(
             resp.body?.string().orEmpty()
         }
         val hit = YouTubeSearch.firstHit(html) ?: return fail("failed: no video found for that search")
-        openVideo(hit.videoId)
-        host.videoPlayed(hit.videoId, hit.title)
-        return ok(JSONObject().put("title", hit.title).put("video_id", hit.videoId))
+        val withPicture = if (video) { openVideo(hit.videoId); true } else {
+            playSoundOf(hit.videoId) ?: return fail("failed: NewPipe could not play \"${hit.title}\"")
+        }
+        // A video that was on screen before has no use there any more.
+        if (!withPicture) host.showHome()
+        host.videoPlayed(hit.videoId, hit.title, withPicture)
+        return ok(JSONObject().put("title", hit.title).put("video_id", hit.videoId).put("mode", if (withPicture) "video" else "sound_only"))
+    }
+
+    /** Whether the picture had to be shown after all; null when it does not play. */
+    fun playSoundOf(videoId: String): Boolean? {
+        musicPlayer.closeOthers(keep = null)
+        return when (newPipe.playSound(videoId)) {
+            NewPipePlayer.Outcome.PLAYING -> false
+            NewPipePlayer.Outcome.FAILED -> null
+            NewPipePlayer.Outcome.NO_ACCESS -> { openVideo(videoId); true }
+        }
     }
 
     fun openVideo(videoId: String) {
         musicPlayer.closeOthers(keep = null)
-        start(Intent(Intent.ACTION_VIEW, Uri.parse(YouTubeSearch.watchUrl(videoId))).apply { setPackage(NEWPIPE_PACKAGE) })
+        newPipe.close()
+        start(Intent(Intent.ACTION_VIEW, Uri.parse(YouTubeSearch.watchUrl(videoId))).apply { setPackage(NewPipePlayer.PACKAGE) })
     }
 
     private fun openAppleMusic(query: String): JSONObject {
@@ -233,7 +249,6 @@ class AppSkillExecutor(
             context.packageManager.getLaunchIntentForPackage(YAHOO_WEATHER_PACKAGE)
                 ?: Intent(Intent.ACTION_VIEW, Uri.parse(url))
 
-        const val NEWPIPE_PACKAGE = "org.schabi.newpipe"
         const val DESKCLOCK_PACKAGE = "com.android.deskclock"
         const val DESKCLOCK_TAB_EXTRA = "deskclock.select.tab"
         const val DESKCLOCK_TAB_STOPWATCH = 3

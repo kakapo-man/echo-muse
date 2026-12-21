@@ -352,7 +352,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 - Supports `device.health` to inspect uptime, memory, Wi-Fi and wake-word status.
 - Supports `display.card` to pin or clear a short reminder or status note on the ambient clock screen.
 - Supports `alarm.set` / `timer.start` (Clock app, no UI), `alarm.show`, `timer.show` and `stopwatch.show` (the stopwatch must be started by tapping Start).
-- Supports `youtube.play` to search YouTube and play the top result in NewPipe, and `media.control` (play, pause, toggle, next, previous, stop) for whatever is playing.
+- Supports `youtube.play` to search YouTube and play the top result: sound only by default, with this screen kept; set `video` to true only when the user asks to see the video. And `media.control` (play, pause, toggle, next, previous, stop) for whatever is playing.
 - Supports `music.play` for Apple Music and Amazon Music, only when the user names one of them. Both are heavy on this 1 GB device; `youtube.play` is the default for music.
 - Supports `display.home` to bring this Muse screen back after another app was opened.
 - Supports `display.show` for a card with text or a list, and `display.ask` for a question with tap buttons (waits up to 60 seconds). Prefer them when content is easier to read than to hear. A tap can come from anyone at the screen and does not replace Muse's own approval steps.
@@ -523,12 +523,43 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         override fun playSound(path: String, title: String): String? =
             runBlocking { playVmSound(path) }.also { if (it == null) remember(SharedItem.Kind.SOUND, path, title) }
 
-        override fun videoPlayed(videoId: String, title: String) = remember(SharedItem.Kind.VIDEO, videoId, title)
+        override fun videoPlayed(videoId: String, title: String, withPicture: Boolean) {
+            remember(if (withPicture) SharedItem.Kind.VIDEO else SharedItem.Kind.MUSIC, videoId, title)
+            endCallForMusic()
+        }
 
         override fun stopSound() {
             soundPlayer?.stop()
         }
     }
+
+    /** The call that ends for music, and hears nothing until then. */
+    @Volatile
+    private var musicCallGen = 0L
+
+    /** Muse would take the singing for the user: once it has answered, the call ends. */
+    private fun endCallForMusic() {
+        val gen = activeCallGen
+        if (gen == 0L) return
+        musicCallGen = gen
+        scope.launch {
+            val started = SystemClock.elapsedRealtime()
+            var quietSince = started
+            while (activeCallGen == gen) {
+                delay(250)
+                val now = SystemClock.elapsedRealtime()
+                val st = _state.value
+                if (st.callPhase != CallPhase.LISTENING || st.workingHere) quietSince = now
+                if (now - quietSince >= MUSIC_CALL_QUIET_MS || now - started >= MUSIC_CALL_MAX_MS) {
+                    if (activeCallGen == gen) hangupCall("music")
+                    break
+                }
+            }
+        }
+    }
+
+    private const val MUSIC_CALL_QUIET_MS = 3_000L
+    private const val MUSIC_CALL_MAX_MS = 60_000L
 
     private const val MAX_IMAGE_BYTES = 8 * 1024 * 1024
 
@@ -877,22 +908,25 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             soundPlayer?.stop()
             return
         }
-        // The call would hear the video.
-        if (item.kind == SharedItem.Kind.VIDEO && _state.value.callPhase != CallPhase.IDLE) hangupCall("open_video")
+        // The call would hear it.
+        val fromYouTube = item.kind == SharedItem.Kind.VIDEO || item.kind == SharedItem.Kind.MUSIC
+        if (fromYouTube && _state.value.callPhase != CallPhase.IDLE) hangupCall("open_video")
         if (item.kind == SharedItem.Kind.DOCUMENT) {
             if (OfficeFile.isPdf(item.ref) || OfficeReader.canRead(item.ref)) appContext?.let { Toast.makeText(it, "開いています…", Toast.LENGTH_LONG).show() }
             openDocument(item.ref, item.title)
             return
         }
+        if (item.kind == SharedItem.Kind.MUSIC) appContext?.let { Toast.makeText(it, "曲を準備しています…", Toast.LENGTH_LONG).show() }
         val started = SystemClock.elapsedRealtime()
         scope.launch {
             val problem = when (item.kind) {
                 SharedItem.Kind.IMAGE -> showVmImage(item.ref, item.title, null)
                 SharedItem.Kind.SOUND -> playVmSound(item.ref)
                 SharedItem.Kind.DOCUMENT -> null
-                SharedItem.Kind.VIDEO -> try {
-                    appSkillExecutor()?.openVideo(item.ref)
-                    null
+                SharedItem.Kind.VIDEO, SharedItem.Kind.MUSIC -> try {
+                    val executor = appSkillExecutor()
+                    if (item.kind == SharedItem.Kind.VIDEO) { executor?.openVideo(item.ref); null }
+                    else if (executor?.playSoundOf(item.ref) == null) "does not play" else null
                 } catch (e: Exception) {
                     e.javaClass.simpleName
                 }
@@ -3062,7 +3096,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                         val callActive = isCallActive
                         if (callActive) {
                             // Muse must not hear the sound it plays as the user's voice.
-                            val pcmBytes = testSpeech?.let { it.poll() ?: ByteArray(readTotal * 2) } ?: if (soundPlayer?.isPlaying == true) ByteArray(readTotal * 2)
+                            val pcmBytes = testSpeech?.let { it.poll() ?: ByteArray(readTotal * 2) } ?: if (soundPlayer?.isPlaying == true || (musicCallGen != 0L && musicCallGen == activeCallGen)) ByteArray(readTotal * 2)
                                 else AndroidMic24kCapture.shortsToLittleEndianBytes(frameShorts, readTotal)
                             preRollBuffer.pushFrame(pcmBytes, nowElapsed)
                         }

@@ -8,7 +8,6 @@ README は Windows 前提（`gradlew.bat`, `pwsh`）だが、ここでは **WSL�
 - Echo は LineageOS 化・アプリ導入・Muse ペアリングまで完了し、音声会話できる（元記事の手順1〜4は完了）。
 - ブランチ `kakapo-man/app-skills`（`kakapo-man/wsl-setup` から分岐）で、Muse から Echo の他アプリを操作する「スキル」を追加中。fork（公開リポジトリ）に push 済み（2026-12-21、以後の push もユーザーに確認してから）。main は upstream と同じ。
 - 追加したスキルは実機に入れてあり、ユーザーが「すべてできている」と確認済み（2026-12-21）。
-- ユーザーにお願い中: NewPipe の設定 →「動作」→ 優先する「開く」アクションを「バックグラウンドプレイヤー」（推奨）か「動画プレイヤー」に変える。未設定だと動画を開くたびに再生方法を選ぶ画面で止まる。
 
 - 天気グラフ、カード表示、Widevine の L3 化を追加した（2026-12-21、実機で動作確認済み・コミット済み）。天気と両音楽アプリの再生はユーザーが確認済み。Gmail 送信の許可は Muse アプリ側にしか出ない。
 
@@ -33,7 +32,7 @@ README は Windows 前提（`gradlew.bat`, `pwsh`）だが、ここでは **WSL�
 | `timer.start` | 3分のタイマー | `ACTION_SET_TIMER`（1〜86400秒） |
 | `alarm.show` / `timer.show` | アラーム一覧を見せて | `ACTION_SHOW_ALARMS` / `ACTION_SHOW_TIMERS` |
 | `stopwatch.show` | ストップウォッチ出して | DeskClock を `deskclock.select.tab=3` で開く。開始はタップ |
-| `youtube.play` | YouTube で〇〇を流して | YouTube 検索ページ（デスクトップ UA）から最初の `videoRenderer` を取り、`watch?v=` を NewPipe に渡す |
+| `youtube.play` | YouTube で〇〇を流して（動画で見せて） | YouTube 検索ページ（デスクトップ UA）から最初の `videoRenderer` を取る。既定は音だけで Muse の画面のまま、`video=true` の時だけ動画の画面。下の「YouTube の再生」 |
 | `media.control` | 一時停止 / 次の曲 | `AudioManager.dispatchMediaKeyEvent` |
 | `display.home` | Muse の画面に戻って | 既存の `wakeDisplayAndBringToFront()` |
 | `display.show` | 買い物リストを画面に出して | 文章と一覧のカード（`DisplayCard`）。ユーザーが閉じるまで表示 |
@@ -88,6 +87,9 @@ Google のアプリは入れない方針: この ROM には Google Play 開発�
 
 Bluetooth で曲名は出るのに音が出ない時: `dumpsys bluetooth_manager` の「A2DP Sink State」の Active peer が、つながっている iPhone と違うアドレスのままになっている（音が捨てられる）。`adb shell am force-stop com.android.bluetooth` で消え、自動で再起動する。その後 iPhone からつなぎ直す。`svc bluetooth disable` は Killed になり効かない。
 
+YouTube の再生（`skills/NewPipePlayer.kt`、2026-12-21 に実機で確認）: 音だけの時は、NewPipe 0.29.1 が車載画面向けに公開している再生サービス（MediaBrowserService）につなぎ、`playFromMediaId("//org.schabi.newpipe/item/stream/0?url=…")` で頼む。NewPipe は「通知へのアクセス」を持つアプリを受け入れる。つながらない時は動画で開く。動画は `watch?v=` のリンクを渡す。NewPipe に曲が残っていると動画が自動で始まらないので、先に `MainPlayer.CLOSE` を送って閉じる。NewPipe の「優先する開くアクション」は「動画プレイヤー」のままにする（バックグラウンドにすると `video=true` でも音だけになる）。通話中に曲を流すと、Muse の返事が終わって3秒後に通話を切り、それまでマイクには無音を送る（`endCallForMusic`）。履歴は `MUSIC`（音だけ）と `VIDEO` に分ける。
+試験で音量を変える時は `dumpsys audio` の `streamVolume` で先に控える（`cmd media_session volume --get` は何も返さない）。試験の後は履歴も元に戻す。
+
 音楽アプリの制約（2026-12-21 に実機で確認）:
 - 両アプリとも MediaBrowserService は Echo Muse からの接続を拒否し、`MEDIA_PLAY_FROM_SEARCH` は画面が開くだけで曲は始まらない。
 - Amazon は MediaSession の `playFromSearch` で再生できる。指名した曲とは違う曲になる（契約プランの制限と推定）。「通知へのアクセス」が必要: `adb shell cmd notification allow_listener jp.nuits.echomuse/jp.nuits.echomuse.skills.MediaAccessService`（許可済み。アプリを消して入れ直したらやり直す）。
@@ -103,7 +105,7 @@ Bluetooth で曲名は出るのに音が出ない時: `dumpsys bluetooth_manager
 調べて分かった制約:
 - 裏から他アプリを開くには `appops set jp.nuits.echomuse SYSTEM_ALERT_WINDOW allow` が必要（実機では許可済み。アプリを消して入れ直したらやり直す）。
 - DeskClock（LineageOS 18.1）が外から受ける action は SET_ALARM / SET_TIMER / SHOW_ALARMS / SHOW_TIMERS / DISMISS_ALARM / DISMISS_TIMER / SNOOZE_ALARM のみ。ストップウォッチ開始はない。
-- NewPipe は言葉での検索を intent で受けない（`MEDIA_PLAY_FROM_SEARCH` も YouTube の URL が必要、`/results` の URL も不可）。
+- NewPipe は言葉での検索を外から受けない（`MEDIA_PLAY_FROM_SEARCH` も YouTube の URL が必要、`/results` の URL も不可）。
 - YouTube 検索ページはモバイル UA だと動画 ID が取れない。デスクトップ UA で取れる。
 
 ## Echo の状態と、こちらで変えた設定

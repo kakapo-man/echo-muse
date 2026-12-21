@@ -27,6 +27,7 @@
     <queries>
         <package android:name="jp.co.yahoo.android.weather.type1" />
         <package android:name="com.amazon.mp3" />
+        <package android:name="org.schabi.newpipe" />
         <package android:name="com.apple.android.music" />
     </queries>
 

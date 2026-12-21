@@ -6,7 +6,7 @@ import java.io.File
 
 /** Something that was shown or played here and can be opened again. [ref]: a path on Muse's machine, or a YouTube video ID. */
 data class SharedItem(val kind: Kind, val ref: String, val title: String, val atMs: Long) {
-    enum class Kind { IMAGE, SOUND, VIDEO, DOCUMENT }
+    enum class Kind { IMAGE, SOUND, /** From YouTube, with its picture. */ VIDEO, /** From YouTube, sound only. */ MUSIC, DOCUMENT }
 }
 
 /** An item with the small copy of its picture, once there is one. */

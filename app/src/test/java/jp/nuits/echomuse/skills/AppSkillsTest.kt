@@ -39,6 +39,8 @@ class AppSkillsTest {
     @Test
     fun youtubeQueryIsCleanedAndRequired() {
         assertEquals(ParseResult.Ok(SkillAction.PlayYouTube("米津玄師 Lemon")), parse("youtube.play", """{"query":"\n米津玄師 Lemon\t"}"""))
+        assertEquals(ParseResult.Ok(SkillAction.PlayYouTube("a", video = true)), parse("youtube.play", """{"query":"a","video":true}"""))
+        assertEquals("//org.schabi.newpipe/item/stream/0?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3Dabc", YouTubeSearch.newPipeMediaId("abc"))
         invalid("youtube.play", """{"query":"   "}""")
         invalid("youtube.play", "{}")
         val long = "a".repeat(500)

@@ -1726,7 +1726,8 @@ class MainActivity : Activity() {
             SharedItem.Kind.IMAGE -> "画像を見る"
             SharedItem.Kind.SOUND -> "音声を聞く"
             SharedItem.Kind.DOCUMENT -> "書類を見る"
-            SharedItem.Kind.VIDEO -> "YouTube で再生"
+            SharedItem.Kind.VIDEO -> "YouTube の動画を見る"
+            SharedItem.Kind.MUSIC -> "YouTube の曲を聴く"
         }
         val title = item.title.ifEmpty { "無題" }
         val row = LinearLayout(context).apply {

@@ -19,7 +19,7 @@ sealed interface SkillAction {
     data object ShowAlarms : SkillAction
     data object ShowTimers : SkillAction
     data object ShowStopwatch : SkillAction
-    data class PlayYouTube(val query: String) : SkillAction
+    data class PlayYouTube(val query: String, val video: Boolean = false) : SkillAction
     data class Media(val command: MediaCommand) : SkillAction
     data object ShowHome : SkillAction
     data class ShowCard(val card: DisplayCard) : SkillAction
@@ -140,9 +140,10 @@ object AppSkills {
             "Open the stopwatch screen of the Clock app. It cannot be started remotely: tell the user to tap Start on the screen.",
         ),
         YOUTUBE_PLAY to spec(
-            "Search YouTube and play the top result on the Echo Show 5 with NewPipe. Use for requests to play a song, artist or video. Returns the video title.",
+            "Search YouTube and play the top result on the Echo Show 5. Use for requests to play a song, artist or video. Sound only unless video is true. Returns the title. A voice call ends after your reply, so keep it short.",
             required = mapOf("query" to prop("string", "Search words, e.g. song and artist")),
-            timeoutMs = 20_000,
+            optional = mapOf("video" to prop("boolean", "true only when the user asks to see the video; default false")),
+            timeoutMs = 45_000,
         ),
         MEDIA_CONTROL to spec(
             "Control what is playing on the Echo Show 5 (e.g. YouTube in NewPipe).",
@@ -233,7 +234,7 @@ object AppSkills {
         STOPWATCH_SHOW -> ParseResult.Ok(SkillAction.ShowStopwatch)
         YOUTUBE_PLAY -> {
             val query = cleanText(params.optString("query", ""), MAX_QUERY)
-            if (query.isEmpty()) ParseResult.Invalid("query must not be empty") else ParseResult.Ok(SkillAction.PlayYouTube(query))
+            if (query.isEmpty()) ParseResult.Invalid("query must not be empty") else ParseResult.Ok(SkillAction.PlayYouTube(query, params.optBoolean("video", false)))
         }
         MEDIA_CONTROL -> {
             val cmd = MediaCommand.fromWire(params.optString("action", "").trim().lowercase())
@@ -398,6 +399,10 @@ object YouTubeSearch {
         "https://www.youtube.com/results?search_query=" + java.net.URLEncoder.encode(query, "UTF-8") + "&hl=ja&gl=JP"
 
     fun watchUrl(videoId: String) = "https://www.youtube.com/watch?v=$videoId"
+
+    /** How NewPipe names a video to media controllers; 0 is YouTube. */
+    fun newPipeMediaId(videoId: String) =
+        "//org.schabi.newpipe/item/stream/0?url=" + java.net.URLEncoder.encode(watchUrl(videoId), "UTF-8")
 
     private fun unescapeJson(s: String): String = try {
         JSONObject("{\"t\":\"$s\"}").getString("t")
