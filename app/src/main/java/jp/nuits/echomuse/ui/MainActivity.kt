@@ -275,6 +275,7 @@ class MainActivity : Activity() {
     private lateinit var dimScrimView: View
     private lateinit var cardPanel: LinearLayout
     private lateinit var weatherView: WeatherView
+    private lateinit var wallpaper: WallpaperFader
     private lateinit var nowPlayingPanel: FrameLayout
     private var columnSpread: Boolean? = null
     private lateinit var nowPlayingArt: ImageView
@@ -419,6 +420,9 @@ class MainActivity : Activity() {
                 walk.tick(standbyContainer.isShown && hasWindowFocus() && settingsOverlay.visibility != View.VISIBLE,
                     EchoMuseRuntime.state.value.nightDimEnabled)
                 weatherView.update(EchoMuseRuntime.state.value.weather, LocalDateTime.now())
+                if (resumed && standbyContainer.isShown) {
+                    wallpaper.update(EchoMuseRuntime.state.value.wallpapers, System.currentTimeMillis() / 3_600_000L)
+                }
                 if (resumed && standbyContainer.isShown && SystemClock.uptimeMillis() >= minOf(nextStretch, idleActUntil)) {
                     renderState(EchoMuseRuntime.state.value)
                 }
@@ -931,6 +935,7 @@ class MainActivity : Activity() {
             translationX = 55f
         }
         place(lake, -67, -34, 1094, 548)
+        wallpaper = WallpaperFader(lake, uiScope, 1094, 548)
         val shade = View(context).apply {
             background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
                 intArrayOf(0x000A1536, 0x9E0A1536.toInt(), 0xBB0B1639.toInt()))

@@ -30,6 +30,7 @@ import jp.nuits.echomuse.skills.SkillHost
 import jp.nuits.echomuse.weather.WeatherReport
 import jp.nuits.echomuse.weather.WeatherRepository
 import jp.nuits.echomuse.weather.WeatherSources
+import jp.nuits.echomuse.wallpaper.WallpaperRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -112,6 +113,7 @@ import jp.nuits.echomuse.wakeword.WakeSensitivity
 import jp.nuits.echomuse.wakeword.WakeWordDetector
 import org.json.JSONObject
 import java.io.File
+import java.time.LocalDate
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -203,6 +205,8 @@ data class EchoMuseUiState(
     val browser: BrowserTask? = null,
     val activityHere: Boolean = false,
     val weather: WeatherReport? = null,
+    /** Pictures for the standby background, newest first. */
+    val wallpapers: List<File> = emptyList(),
     val nightDimEnabled: Boolean = false,
     val videoCallEnabled: Boolean = false,
     val callVoice: CallVoice = CallVoice.ON,
@@ -371,6 +375,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 talkStore = MessageLog(File(ctx.filesDir, "talk-lines.json"))
                 sharedLog = SharedLog(File(ctx.filesDir, "shared-items.json"))
                 weatherRepository = WeatherRepository(File(ctx.filesDir, "weather-place.json"))
+                wallpaperRepository = WallpaperRepository(File(ctx.filesDir, "wallpapers"))
                 val videoCall = uiPrefs(ctx).getBoolean(PREF_VIDEO_CALL, false)
                 val voice = uiPrefs(ctx).getString(PREF_CALL_VOICE, null)
                     ?.let { name -> CallVoice.values().find { it.name == name } } ?: CallVoice.ON
@@ -1203,6 +1208,33 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     false
                 }
                 delay(if (ok) 30 * 60_000L else 2 * 60_000L)
+            }
+        }
+    }
+
+    private var wallpaperRepository: WallpaperRepository? = null
+    private var wallpaperLoopJob: Job? = null
+
+    /** Looks for new pictures once a day, and again soon when that fails. */
+    private fun ensureWallpaperLoop() {
+        val repo = wallpaperRepository ?: return
+        if (wallpaperLoopJob?.isActive == true) return
+        wallpaperLoopJob = scope.launch {
+            while (isActive) {
+                var ok = true
+                try {
+                    _state.update { it.copy(wallpapers = repo.saved()) }
+                    val today = LocalDate.now()
+                    if (!repo.isFresh(today)) {
+                        repo.refresh(today)
+                        _state.update { it.copy(wallpapers = repo.saved()) }
+                    }
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    Log.w(TAG, "wallpaper update failed: ${e.javaClass.simpleName}")
+                    ok = false
+                }
+                delay(if (ok) 60 * 60_000L else 5 * 60_000L)
             }
         }
     }
@@ -2391,6 +2423,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         ensureTokenRotationLoop()
         ensureAvatarSyncLoop()
         ensureWeatherLoop()
+        ensureWallpaperLoop()
         ensureChatFeedLoop()
         ensureTalkReload()
         if (_state.value.hasMicPermission) {
