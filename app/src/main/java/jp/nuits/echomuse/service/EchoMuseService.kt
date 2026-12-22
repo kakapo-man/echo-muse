@@ -27,6 +27,7 @@ import jp.nuits.echomuse.skills.AppSkills
 import jp.nuits.echomuse.skills.CardAnswer
 import jp.nuits.echomuse.skills.DisplayCard
 import jp.nuits.echomuse.skills.SkillHost
+import jp.nuits.echomuse.ui.NightHours
 import jp.nuits.echomuse.weather.WeatherReport
 import jp.nuits.echomuse.weather.WeatherRepository
 import jp.nuits.echomuse.weather.WeatherSources
@@ -208,6 +209,7 @@ data class EchoMuseUiState(
     /** Pictures for the standby background, newest first. */
     val wallpapers: List<File> = emptyList(),
     val nightDimEnabled: Boolean = false,
+    val nightHours: NightHours = NightHours(),
     val videoCallEnabled: Boolean = false,
     val callVoice: CallVoice = CallVoice.ON,
     val avatarAssets: AvatarAssets = AvatarAssets(),
@@ -380,7 +382,11 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 val voice = uiPrefs(ctx).getString(PREF_CALL_VOICE, null)
                     ?.let { name -> CallVoice.values().find { it.name == name } } ?: CallVoice.ON
                 EarconPlayer.quiet = voice != CallVoice.ON
-                _state.update { it.copy(videoCallEnabled = videoCall, callVoice = voice) }
+                val night = uiPrefs(ctx).run {
+                    val usual = NightHours()
+                    NightHours(getBoolean(PREF_NIGHT, usual.enabled), getInt(PREF_NIGHT_START, usual.start), getInt(PREF_NIGHT_END, usual.end))
+                }
+                _state.update { it.copy(videoCallEnabled = videoCall, callVoice = voice, nightHours = night) }
             }
         }
         refreshStateFromDisk()
@@ -443,6 +449,9 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 
     private const val PREF_CALL_VOICE = "call_voice"
     private const val PREF_VIDEO_CALL = "video_call"
+    private const val PREF_NIGHT = "night"
+    private const val PREF_NIGHT_START = "night_start"
+    private const val PREF_NIGHT_END = "night_end"
     private const val PREF_CHAT_READ_AT = "chat_read_at"
     private fun uiPrefs(ctx: Context) = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE)
 
@@ -1378,6 +1387,14 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         if (_state.value.wakeSensitivity == next) return
         _state.update { it.copy(wakeSensitivity = next) }
         restartAudioLoop()
+    }
+
+    fun setNightHours(hours: NightHours) {
+        _state.update { it.copy(nightHours = hours) }
+        appContext?.let {
+            uiPrefs(it).edit().putBoolean(PREF_NIGHT, hours.enabled)
+                .putInt(PREF_NIGHT_START, hours.start).putInt(PREF_NIGHT_END, hours.end).apply()
+        }
     }
 
     fun toggleNightDim() {

@@ -109,6 +109,8 @@ YouTube の再生（`skills/NewPipePlayer.kt`、2026-12-21 に実機で確認）
 
 待機画面の背景（`wallpaper/WallpaperRepository.kt`, `ui/WallpaperFader.kt`、2026-12-22）: Bing の「今日の画像」を1日1回取り（`HPImageArchive.aspx`、非公式なので止まることがある）、直近8枚を `files/wallpapers/` に残して1時間ごとに順番に出す。取れない時は前の写真、1枚もなければ湖の絵（`lake.webp`）。明るい写真ほど濃い紺を重ねる（`WallpaperSource.veil`）。写真は他人の著作物なので、公開リポジトリに入れない。ログは `wallpaper <ファイル名>`。
 
+夜の自動消灯（`ui/NightHours.kt`, `MainActivity.updateNight`、2026-12-22）: 既定は23:00〜7:00。この間に1分使わないと、黒い画面に薄い時計だけになる（動画も止める）。触る・通話・Muse が画面に何か出す・声で送ると点く。暗い時の最初のタップは点けるだけで、下のボタンは押さない。Muse からの新着だけでは点けない。この時間帯に月のボタンを押すとすぐ暗くなり、ほかの時間は前からの手動の夜間モード。設定画面で入切と時刻（30分刻み）を変える。
+
 調べて分かった制約:
 - 裏から他アプリを開くには `appops set jp.nuits.echomuse SYSTEM_ALERT_WINDOW allow` が必要（実機では許可済み。アプリを消して入れ直したらやり直す）。
 - DeskClock（LineageOS 18.1）が外から受ける action は SET_ALARM / SET_TIMER / SHOW_ALARMS / SHOW_TIMERS / DISMISS_ALARM / DISMISS_TIMER / SNOOZE_ALARM のみ。ストップウォッチ開始はない。

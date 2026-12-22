@@ -273,6 +273,7 @@ class MainActivity : Activity() {
     private lateinit var rootFrame: FrameLayout
     private lateinit var perimeterView: PerimeterFrameView
     private lateinit var dimScrimView: View
+    private lateinit var nightView: TextView
     private lateinit var cardPanel: LinearLayout
     private lateinit var weatherView: WeatherView
     private lateinit var wallpaper: WallpaperFader
@@ -373,6 +374,8 @@ class MainActivity : Activity() {
     private lateinit var tokenStatus: TextView
     private lateinit var pairStatus: TextView
     private lateinit var wakeSwitch: android.widget.Switch
+    private lateinit var nightSwitch: android.widget.Switch
+    private lateinit var nightTimes: List<TextView>
     private lateinit var modeButtons: List<TextView>
     private lateinit var sensitivityButtons: Map<WakeSensitivity, TextView>
 
@@ -382,6 +385,8 @@ class MainActivity : Activity() {
     private var renderedCurrent: List<TalkRow>? = null
 
     companion object {
+        /** Unused for this long in the night hours: the screen goes dark. */
+        private const val NIGHT_IDLE_MS = 60_000L
         private val TIME_FMT = DateTimeFormatter.ofPattern("HH:mm")
         private val SECONDS_FMT = DateTimeFormatter.ofPattern(" ss")
         private val PICTURES = Regex("[\\uD83C-\\uD83E][\\uDC00-\\uDFFF]")
@@ -417,7 +422,8 @@ class MainActivity : Activity() {
         clockJob = uiScope.launch {
             while (isActive) {
                 updateClockText()
-                walk.tick(standbyContainer.isShown && hasWindowFocus() && settingsOverlay.visibility != View.VISIBLE,
+                if (updateNight(EchoMuseRuntime.state.value)) renderState(EchoMuseRuntime.state.value)
+                walk.tick(!dark && standbyContainer.isShown && hasWindowFocus() && settingsOverlay.visibility != View.VISIBLE,
                     EchoMuseRuntime.state.value.nightDimEnabled)
                 weatherView.update(EchoMuseRuntime.state.value.weather, LocalDateTime.now())
                 if (resumed && standbyContainer.isShown) {
@@ -705,6 +711,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        lastUse = SystemClock.uptimeMillis()
         renderState(EchoMuseRuntime.state.value)
         applyImmersiveFullscreen()
         EchoMuseRuntime.refreshPermissions()
@@ -881,6 +888,15 @@ class MainActivity : Activity() {
         rootFrame.addView(settingsOverlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         rootFrame.addView(perimeterView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         rootFrame.addView(dimScrimView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        // Above everything, so that nothing shines at night.
+        nightView = label("", 190).apply {
+            typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+            letterSpacing = -0.04f
+            setTextColor(0xFF9C8F7E.toInt())
+            setBackgroundColor(Color.BLACK)
+            visibility = View.GONE
+        }
+        rootFrame.addView(nightView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
         setContentView(rootFrame)
         updateClockText()
@@ -920,6 +936,13 @@ class MainActivity : Activity() {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        lastUse = SystemClock.uptimeMillis()
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            // The touch that lights the screen must not press a button that could not be seen.
+            wakingTouch = dark
+            if (updateNight(EchoMuseRuntime.state.value)) renderState(EchoMuseRuntime.state.value)
+        }
+        if (wakingTouch) return true
         if (event.actionMasked == MotionEvent.ACTION_DOWN) walk.touch(true)
         val handled = super.dispatchTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
@@ -964,7 +987,14 @@ class MainActivity : Activity() {
             addView(micState)
         }
         panel.place(brand, 14, 8, 414, 54)
-        standbyNightBtn = roundButton(R.drawable.ic_moon, "夜間モード") { EchoMuseRuntime.toggleNightDim() }
+        standbyNightBtn = roundButton(R.drawable.ic_moon, "夜間モード") {
+            val st = EchoMuseRuntime.state.value
+            // At night the button turns the light out now instead of in a minute.
+            if (!st.nightDimEnabled && isNight(st)) {
+                lastUse = SystemClock.uptimeMillis() - NIGHT_IDLE_MS
+                updateNight(st)
+            } else EchoMuseRuntime.toggleNightDim()
+        }
         panel.place(standbyNightBtn, 430, 8, 54, 54)
         val gear = roundButton(R.drawable.ic_gear, "設定") {
             walk.stop()
@@ -1249,8 +1279,8 @@ class MainActivity : Activity() {
         place(roundButton(R.drawable.ic_close, "閉じる") { overlay.visibility = View.GONE }, 866, 28, 54, 54)
         fun row(title: String, y: Int): LinearLayout {
             val line = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-            line.addView(label(title, 22).apply { gravity = Gravity.CENTER_VERTICAL }, LinearLayout.LayoutParams(0, 70, 1f))
-            place(line, 40, y, 880, 74)
+            line.addView(label(title, 22).apply { gravity = Gravity.CENTER_VERTICAL }, LinearLayout.LayoutParams(0, 58, 1f))
+            place(line, 40, y, 880, 62)
             if (y > 82) place(View(context).apply { setBackgroundColor(0x21FFFFFF) }, 40, y, 880, 1)
             return line
         }
@@ -1273,27 +1303,47 @@ class MainActivity : Activity() {
             modes.option(voiceName(voice)) { EchoMuseRuntime.setCallVoice(voice) }
         }
         (voiceOptions[0].layoutParams as LinearLayout.LayoutParams).marginStart = 48
-        wakeSwitch = android.widget.Switch(context).apply {
-            contentDescription = "Hey Muse の音声待受"
+        fun switch(description: String, action: (Boolean) -> Unit) = android.widget.Switch(context).apply {
+            contentDescription = description
             thumbTintList = android.content.res.ColorStateList(
                 arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(mint, Color.LTGRAY))
             switchMinWidth = 70
-            setOnClickListener { EchoMuseRuntime.setWakeWordEnabled(isChecked) }
+            setOnClickListener { action(isChecked) }
         }
-        row("「Hey Muse」で呼び出す", 156).addView(wakeSwitch, 80, 60)
-        val sensitivity = row("Hey Muse の感度", 230)
+        val night = row("夜は画面を暗くする", 144)
+        fun hours() = EchoMuseRuntime.state.value.nightHours
+        fun time(name: String, move: (Int) -> NightHours): TextView {
+            fun button(sign: String, steps: Int) = night.option(sign) { EchoMuseRuntime.setNightHours(move(steps)) }.apply {
+                contentDescription = "${name}を30分${if (steps < 0) "早く" else "遅く"}"
+                setPadding(0, 0, 0, 0)
+                layoutParams = LinearLayout.LayoutParams(54, 48).apply { marginStart = if (steps < 0) 14 else 0 }
+            }
+            button("−", -1)
+            val value = label("", 22, true)
+            night.addView(value, LinearLayout.LayoutParams(84, 48))
+            button("＋", 1)
+            return value
+        }
+        val from = time("暗くする時刻") { hours().moveStart(it) }
+        night.addView(label("〜", 22), LinearLayout.LayoutParams(WRAP_CONTENT, 48).apply { marginStart = 14 })
+        nightTimes = listOf(from, time("明るくする時刻") { hours().moveEnd(it) })
+        nightSwitch = switch("夜は画面を暗くする") { EchoMuseRuntime.setNightHours(hours().copy(enabled = it)) }
+        night.addView(nightSwitch, LinearLayout.LayoutParams(80, 58).apply { marginStart = 20 })
+        wakeSwitch = switch("Hey Muse の音声待受") { EchoMuseRuntime.setWakeWordEnabled(it) }
+        row("「Hey Muse」で呼び出す", 206).addView(wakeSwitch, 80, 58)
+        val sensitivity = row("Hey Muse の感度", 268)
         sensitivityButtons = mapOf(WakeSensitivity.LOW to "低", WakeSensitivity.DEFAULT to "標準",
             WakeSensitivity.HIGH to "高").mapValues { (level, name) ->
             sensitivity.option(name) { EchoMuseRuntime.setWakeSensitivity(level) }
         }
-        val pairing = row("Bluetooth ペアリング", 304)
+        val pairing = row("Bluetooth ペアリング", 330)
         pairStatus = label("", 17).apply { setTextColor(0xFFB4C1DF.toInt()) }
         pairing.addView(pairStatus)
         pairing.option("再ペアリング") {
             overlay.visibility = View.GONE
             EchoMuseRuntime.openSetupStep(2)
         }
-        val token = row("SDKトークン", 378)
+        val token = row("SDKトークン", 392)
         tokenStatus = label("", 17).apply { setTextColor(0xFFB4C1DF.toInt()) }
         token.addView(tokenStatus)
         token.option("変更") {
@@ -1374,6 +1424,7 @@ class MainActivity : Activity() {
                 setSpan(RelativeSizeSpan(.33f), 5, length, 0)
             }
         }
+        TIME_FMT.format(now).let { if (nightView.text.toString() != it) nightView.text = it }
         if (dateTextView.text.toString() != dateText) {
             dateTextView.text = dateText
         }
@@ -1400,10 +1451,52 @@ class MainActivity : Activity() {
         }
     }
 
-    private var lastAppliedDimBrightness: Boolean? = null
+    /** The night screen covers everything. */
+    private var dark = false
+    private var wakingTouch = false
+    private var lastUse = SystemClock.uptimeMillis()
+    private var lastShown: List<Any?> = emptyList()
+
+    private fun isNight(st: EchoMuseUiState) = LocalDateTime.now().let { st.nightHours.covers(it.hour * 60 + it.minute) }
+
+    /** Goes dark in the night hours after a minute without use. Returns true when the light has just come back. */
+    private fun updateNight(st: EchoMuseUiState): Boolean {
+        val now = SystemClock.uptimeMillis()
+        val shown = listOf(st.card, st.image)
+        val inUse = st.effectiveStage != ScreenStage.STANDBY || st.workingHere || st.voiceNote != VoiceNoteState.NONE ||
+            shown != lastShown
+        lastShown = shown
+        if (inUse) lastUse = now
+        val want = isNight(st) && now - lastUse >= NIGHT_IDLE_MS
+        if (want == dark) return false
+        dark = want
+        nightView.animate().cancel()
+        if (want) {
+            walk.stop()
+            endIdleAct()
+            releaseClip()
+            nightView.alpha = 0f
+            nightView.visibility = View.VISIBLE
+            nightView.animate().alpha(1f).setDuration(1200).withEndAction { if (dark) setBrightness(0.01f) }.start()
+        } else {
+            nightView.visibility = View.GONE
+        }
+        return !want
+    }
+
+    private var lastBrightness: Float? = null
+
+    private fun setBrightness(value: Float) {
+        if (lastBrightness == value) return
+        lastBrightness = value
+        window.attributes = window.attributes.apply { screenBrightness = value }
+    }
+
     private var lastRenderedStage: ScreenStage? = null
 
     private fun renderState(st: EchoMuseUiState) {
+        updateNight(st)
+        if (dark) return
         val stage = st.effectiveStage
         if (stage != lastRenderedStage) {
             lastRenderedStage = stage
@@ -1419,12 +1512,7 @@ class MainActivity : Activity() {
         }
         val applyLowBrightness = st.nightDimEnabled && stage != ScreenStage.CALL
         dimScrimView.visibility = if (applyLowBrightness) View.VISIBLE else View.GONE
-        if (lastAppliedDimBrightness != applyLowBrightness) {
-            lastAppliedDimBrightness = applyLowBrightness
-            val lp = window.attributes
-            lp.screenBrightness = if (applyLowBrightness) 0.02f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-            window.attributes = lp
-        }
+        setBrightness(if (applyLowBrightness) 0.02f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
 
         // Perimeter frame signal
         val turn = steadyTurn(st)
@@ -1903,6 +1991,11 @@ class MainActivity : Activity() {
             background = if (selected) roundedBg(mint, 24f) else roundedBg(0x12FFFFFF, 24f, 0x2BFFFFFF, 1)
         }
         wakeSwitch.isChecked = st.wakeWordEnabled
+        nightSwitch.isChecked = st.nightHours.enabled
+        listOf(st.nightHours.start, st.nightHours.end).forEachIndexed { i, minute ->
+            nightTimes[i].text = NightHours.text(minute)
+            nightTimes[i].alpha = if (st.nightHours.enabled) 1f else 0.4f
+        }
         sensitivityButtons.forEach { (level, button) -> button.selectOption(level == st.wakeSensitivity) }
         modeButtons.forEachIndexed { i, button -> button.selectOption((i == 1) == st.videoCallEnabled) }
         voiceOptions.forEachIndexed { i, button -> button.selectOption(i == st.callVoice.ordinal) }
