@@ -25,7 +25,9 @@ import android.view.Surface
 import jp.nuits.echomuse.skills.AppSkillExecutor
 import jp.nuits.echomuse.skills.AppSkills
 import jp.nuits.echomuse.skills.CardAnswer
+import jp.nuits.echomuse.skills.CardKind
 import jp.nuits.echomuse.skills.DisplayCard
+import jp.nuits.echomuse.skills.InfoCards
 import jp.nuits.echomuse.skills.SkillHost
 import jp.nuits.echomuse.ui.NightHours
 import jp.nuits.echomuse.weather.WeatherReport
@@ -365,7 +367,8 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 - Supports `display.show_image` to show a picture from your machine full screen, e.g. one you just made for the user. Use it whenever the user asks to see a picture on this device.
 - Supports `document.show` to show a document, with a Print button on screen: PDF, .xlsx, .docx, .csv or text. This device cannot open PowerPoint or Google files: whenever you make or change slides for someone who asked at this device, also export them to PDF and call `document.show` with it without being asked. For files in Google Drive, download or export them first (Sheets to .xlsx, Docs and Slides to PDF). Save an .xlsx with its calculated values, not only the formulas. Keep the originals for changes the user asks for, then show the new version.
 - Supports `voice.configure` for the speaker volume, and `sound.play` to play a short sound or spoken announcement you saved as a file; `media.control` stop ends it early.
-- The standby screen shows an hourly weather chart. `weather.set_place` changes its city and `weather.open` opens the detailed Yahoo! Japan page."""
+- Information cards: this screen shows one card at a time, and a new one replaces the old one. Decide from the conversation what helps to see, and show it without being asked: `weather.show` for any question about the weather, `display.show` with `kind` train (departures or a route), shopping (a list) or schedule (appointments). Then say only the important part instead of reading the card aloud.
+- The standby screen shows an hourly weather chart; a tap on it opens the same card as `weather.show`. `weather.set_place` changes its city and `weather.open` opens the detailed Yahoo! Japan page."""
 
     fun initialize(context: Context) {
         val ctx = context.applicationContext
@@ -500,6 +503,48 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 
     private const val OPTION_SECONDS = 10 * 60
 
+    /** The timer started last. The clock app does not tell when it is stopped there. */
+    @Volatile
+    private var lastTimer: DisplayCard? = null
+
+    private fun weatherCard(report: WeatherReport) =
+        DisplayCard("${report.place.name}の天気", kind = CardKind.WEATHER, weather = report)
+
+    fun showWeather() {
+        _state.value.weather?.let { skillHost.putCard(weatherCard(it)) }
+    }
+
+    /** The timers may be changed there, and then the card would be wrong. */
+    fun openTimers(cardId: Long) {
+        lastTimer = null
+        closeCard(cardId, null)
+        scope.launch { executeDeviceCommand("timer.show", JSONObject()) }
+    }
+
+    @Volatile
+    private var lastKeywordId = ""
+
+    /** Shows at once what the user has just asked about here. Muse still answers, and may replace the card. */
+    private fun showForKeyword(line: TalkLine) {
+        if (!line.fromUser || line.id == lastKeywordId || System.currentTimeMillis() - line.atMs > 60_000L) return
+        lastKeywordId = line.id
+        val s = _state.value
+        if (s.card?.choices?.isNotEmpty() == true) return // a question waits for its answer
+        val kind = InfoCards.keyword(line.text, s.weather?.place?.name.orEmpty()) ?: return
+        Log.i(TAG, "keyword card $kind")
+        when (kind) {
+            CardKind.WEATHER -> showWeather()
+            CardKind.TIMER -> lastTimer?.takeIf { it.endsAtMs > SystemClock.elapsedRealtime() }?.let { timer ->
+                val id = skillHost.putCard(timer)
+                scope.launch {
+                    delay(timer.endsAtMs - SystemClock.elapsedRealtime())
+                    closeCard(id, null)
+                }
+            }
+            else -> Unit
+        }
+    }
+
     private val skillHost = object : SkillHost {
         override fun showHome() = wakeDisplayAndBringToFront()
 
@@ -507,10 +552,11 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             putCard(card)
         }
 
-        fun putCard(card: DisplayCard): Long {
+        /** [toFront] false: leaves the app on screen alone. */
+        fun putCard(card: DisplayCard, toFront: Boolean = true): Long {
             val id = nextCardId.incrementAndGet()
             _state.update { it.copy(card = card.copy(id = id)) }
-            wakeDisplayAndBringToFront()
+            if (toFront) wakeDisplayAndBringToFront()
             return id
         }
 
@@ -527,6 +573,24 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         }
 
         override fun weatherUrl(): String = weatherPageUrl()
+
+        override fun showWeather(place: String?): WeatherReport? {
+            val report = (if (place == null) _state.value.weather else weatherRepository?.look(place)) ?: return null
+            putCard(weatherCard(report))
+            return report
+        }
+
+        override fun timerStarted(seconds: Int, label: String?) {
+            val timer = DisplayCard(label ?: "タイマー", kind = CardKind.TIMER, endsAtMs = SystemClock.elapsedRealtime() + seconds * 1000L)
+            lastTimer = timer
+            // The clock app is still starting: coming to the front now would stop it before it sets the timer.
+            val id = putCard(timer, toFront = false)
+            // The clock app rings then.
+            scope.launch {
+                delay(seconds * 1000L)
+                closeCard(id, null)
+            }
+        }
 
         override fun showImage(path: String, caption: String, seconds: Int?): String? =
             runBlocking { showVmImage(path, caption, seconds) }.also { if (it == null) remember(SharedItem.Kind.IMAGE, path, caption) }
@@ -844,6 +908,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             if (it.pairedOwnerKey == ownerKey) it.copy(talk = TalkLog.merge(it.talk, lines)) else it
         }.takeIf { it.pairedOwnerKey == ownerKey }?.talk ?: return
         talkStore?.save(ownerKey, talk.map(MessageLog::message))
+        lines.lastOrNull { it.fromUser }?.let(::showForKeyword)
         if (lines.any { !it.fromUser && it.atMs >= noteSentAtMs }) {
             _state.update { if (it.voiceNote == VoiceNoteState.WAITING) it.copy(voiceNote = VoiceNoteState.NONE) else it }
         }
@@ -1041,6 +1106,9 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         scope.launch {
             val result = try {
                 if (name == "chat.event") handleChatEvent(JSONObject(params), null)
+                else if (name == "chat.keyword") System.currentTimeMillis().let {
+                    showForKeyword(TalkLine("test-$it", true, JSONObject(params).optString("text"), it))
+                }
                 else if (name == "call.voice_file") callWithTestSpeech()
                 else if (name == "chat.voice_file") sendVoiceNote(File(appContext!!.filesDir, "voice-note-test.wav").readBytes())
                 else executeDeviceCommand(name, JSONObject(params))

@@ -37,7 +37,7 @@ data class HourForecast(val time: LocalDateTime, val temperature: Double, val ra
 
 data class DayForecast(
     val date: LocalDate, val max: Double, val min: Double, val code: Int,
-    val sunrise: LocalTime? = null, val sunset: LocalTime? = null,
+    val sunrise: LocalTime? = null, val sunset: LocalTime? = null, val rainPercent: Int? = null,
 )
 
 data class Forecast(val hours: List<HourForecast>, val days: List<DayForecast>) {
@@ -60,6 +60,38 @@ data class Forecast(val hours: List<HourForecast>, val days: List<DayForecast>) 
         return a.temperature + (b.temperature - a.temperature) * now.minute / 60.0
     }
 
+    /** Today, tomorrow and the six days after. The weather is what most of the day is like, and today only what is still to come. */
+    fun week(now: LocalDateTime): List<DayForecast> {
+        val today = now.toLocalDate()
+        return days.filter { !it.date.isBefore(today) }.take(8).map { day ->
+            val from = if (day.date == today) now.withMinute(0).withSecond(0).withNano(0) else day.date.atTime(6, 0)
+            val left = hours.filter { it.time.toLocalDate() == day.date && !it.time.isBefore(from) && it.code >= 0 }
+            if (left.isEmpty()) return@map day
+            day.copy(
+                code = mainCode(left.map { if (it.code >= 51 && it.rainPercent < unlikely) 3 else it.code }),
+                rainPercent = if (day.date == today) left.maxOf { it.rainPercent } else day.rainPercent,
+            )
+        }
+    }
+
+    /** Highest chance of rain in each quarter of [date]; null for the quarters that are over or unknown. */
+    fun rainBlocks(date: LocalDate, now: LocalDateTime): List<Int?> = (0..3).map { quarter ->
+        val end = date.atStartOfDay().plusHours(quarter * 6 + 6L)
+        if (!end.isAfter(now)) null
+        else hours.filter { !it.time.isBefore(end.minusHours(6)) && it.time.isBefore(end) }.maxOfOrNull { it.rainPercent }
+    }
+
+    /** The code comes from a single calculation and may say rain where the chance is next to nothing. */
+    private val unlikely get() = 20
+
+    /** Rain and snow count from three hours on, or half of a shorter rest; otherwise the sky seen most often. */
+    private fun mainCode(codes: List<Int>): Int {
+        val (wet, dry) = codes.partition { it >= 51 }
+        val chosen = if (wet.isNotEmpty() && (wet.size >= 3 || wet.size * 2 >= codes.size)) wet else dry
+        val counts = chosen.groupingBy { it }.eachCount()
+        return counts.keys.maxWith(compareBy({ counts.getValue(it) }, { it }))
+    }
+
     fun day(date: LocalDate): DayForecast? = days.firstOrNull { it.date == date }
 }
 
@@ -73,8 +105,8 @@ object WeatherSources {
     fun forecastUrl(place: WeatherPlace): String =
         "https://api.open-meteo.com/v1/forecast?" + coordinates(place, "latitude", "longitude") +
             "&hourly=temperature_2m,precipitation_probability,weather_code" +
-            "&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset" +
-            "&timezone=Asia%2FTokyo&forecast_days=3&past_days=1"
+            "&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_probability_max" +
+            "&timezone=Asia%2FTokyo&forecast_days=9&past_days=1" // a spare day, for a forecast from before midnight
 
     fun geocodeUrl(name: String): String =
         "https://geocoding-api.open-meteo.com/v1/search?count=1&language=ja&countryCode=JP&name=" +
@@ -140,6 +172,7 @@ object WeatherSources {
                 LocalDate.parse(d.getJSONArray("time").getString(i)), max, min,
                 d.getJSONArray("weather_code").optInt(i, -1),
                 clockTime(d.optJSONArray("sunrise"), i), clockTime(d.optJSONArray("sunset"), i),
+                d.optJSONArray("precipitation_probability_max")?.optInt(i, -1)?.takeIf { it >= 0 },
             )
         }
         return Forecast(hours, days)
@@ -163,6 +196,9 @@ object WeatherSources {
         in 95..99 -> Sky.THUNDER
         else -> null
     }
+
+    /** At most four characters, for narrow columns. */
+    fun describeShort(code: Int): String = if (code == 2) "晴時々曇" else describe(code)
 
     fun describe(code: Int): String = when (code) {
         0, 1 -> "晴れ"

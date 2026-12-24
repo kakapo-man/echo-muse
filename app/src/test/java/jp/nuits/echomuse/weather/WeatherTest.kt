@@ -25,6 +25,40 @@ class WeatherTest {
     }
 
     @Test
+    fun weekBeginsTodayAndKeepsTheChanceOfRain() {
+        val days = (0..8).map { LocalDate.of(2026, 12, 23).plusDays(it.toLong()) }
+        fun list(value: (Int) -> Any) = days.indices.joinToString(",", "[", "]") { value(it).toString() }
+        val f = WeatherSources.parseForecast(
+            """{"hourly":{"time":[]},"daily":{"time":${list { "\"${days[it]}\"" }},"weather_code":${list { 2 }},
+            "temperature_2m_max":${list { it + 5 }},"temperature_2m_min":${list { it }},"precipitation_probability_max":[1,2,null,4,5,6,7,8,9]}}""",
+        )
+        val week = f.week(days[1].atTime(16, 30))
+        assertEquals(days.subList(1, 9), week.map { it.date })
+        assertEquals(listOf(2, null, 4), week.take(3).map { it.rainPercent })
+        assertEquals(4, WeatherSources.describeShort(2).length)
+    }
+
+    @Test
+    fun weekShowsWhatMostOfTheDayIsLike() {
+        val day = LocalDate.of(2026, 12, 24)
+        fun hours(date: LocalDate, code: (Int) -> Int) = (0..23).map { HourForecast(date.atTime(it, 0), 5.0, if (code(it) >= 51) 90 else 10, code(it)) }
+        val f = Forecast(
+            hours(day) { if (it < 12) 61 else 0 } + // the rain is over
+                hours(day.plusDays(1)) { if (it == 15) 51 else 3 } + // a single wet hour
+                hours(day.plusDays(2)) { if (it in 9..13) 63 else 3 },
+            (0L..2L).map { DayForecast(day.plusDays(it), 9.0, 1.0, 61, rainPercent = 90) },
+        )
+        val week = f.week(day.atTime(16, 30))
+        assertEquals(listOf(0, 3, 63), week.map { it.code })
+        assertEquals(listOf(10, 90, 90), week.map { it.rainPercent })
+        assertEquals(61, f.week(day.atTime(8, 0))[0].code)
+        assertEquals(listOf(null, null, 10, 10), f.rainBlocks(day, day.atTime(12, 0)))
+        assertEquals(listOf(10, 90, 90, 10), f.rainBlocks(day.plusDays(2), day.atTime(12, 0)))
+        val unlikely = f.copy(hours = f.hours.map { it.copy(code = 51, rainPercent = 8) })
+        assertEquals(listOf(3, 3, 3), unlikely.week(day.atTime(8, 0)).map { it.code })
+    }
+
+    @Test
     fun everyDescribedCodeHasAPicture() {
         val missing = (0..99).filter { WeatherSources.describe(it) != "--" && WeatherSources.sky(it) == null }
         assertEquals(emptyList<Int>(), missing)

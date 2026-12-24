@@ -3,6 +3,7 @@ package jp.nuits.echomuse.skills
 import jp.nuits.echomuse.protocol.OfficeFile
 import jp.nuits.echomuse.protocol.OfficeReader
 import jp.nuits.echomuse.protocol.SharedEntry
+import jp.nuits.echomuse.weather.WeatherReport
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -29,6 +30,9 @@ sealed interface SkillAction {
     data class SetWeatherPlace(val name: String?) : SkillAction
     data object OpenWeather : SkillAction
 
+    /** The week on a card; [place] is null for the place of the standby screen. */
+    data class ShowWeather(val place: String?) : SkillAction
+
     /** [path] is a file on Muse's own machine; [seconds] is null until the user closes it. */
     data class ShowImage(val path: String, val caption: String, val seconds: Int?) : SkillAction
     data class ShowDocument(val path: String, val title: String) : SkillAction
@@ -48,6 +52,11 @@ data class DisplayCard(
     /** Items, by index, that open something when tapped. */
     val links: Map<Int, SharedEntry> = emptyMap(),
     val id: Long = 0L,
+    val kind: CardKind = CardKind.PLAIN,
+    /** For [CardKind.WEATHER]. */
+    val weather: WeatherReport? = null,
+    /** For [CardKind.TIMER], in the time of SystemClock.elapsedRealtime. */
+    val endsAtMs: Long = 0L,
 )
 
 /** How a card was closed: [choice] is null when the user closed it without choosing. */
@@ -97,6 +106,7 @@ object AppSkills {
     const val DISPLAY_SHOW_IMAGE = "display.show_image"
     const val DOCUMENT_SHOW = "document.show"
     const val WEATHER_SET_PLACE = "weather.set_place"
+    const val WEATHER_SHOW = "weather.show"
     const val WEATHER_OPEN = "weather.open"
     const val MUSIC_PLAY = "music.play"
     const val SOUND_PLAY = "sound.play"
@@ -118,7 +128,7 @@ object AppSkills {
 
     val names: Set<String> = setOf(
         ALARM_SET, ALARM_SHOW, TIMER_START, TIMER_SHOW, STOPWATCH_SHOW, YOUTUBE_PLAY, MEDIA_CONTROL, DISPLAY_HOME,
-        DISPLAY_SHOW, DISPLAY_ASK, DISPLAY_SHOW_IMAGE, DOCUMENT_SHOW, WEATHER_SET_PLACE, WEATHER_OPEN, MUSIC_PLAY,
+        DISPLAY_SHOW, DISPLAY_ASK, DISPLAY_SHOW_IMAGE, DOCUMENT_SHOW, WEATHER_SET_PLACE, WEATHER_SHOW, WEATHER_OPEN, MUSIC_PLAY,
         SOUND_PLAY, VOICE_CONFIGURE,
     )
 
@@ -131,7 +141,7 @@ object AppSkills {
         ),
         ALARM_SHOW to spec("Open the alarm list in the Clock app on screen."),
         TIMER_START to spec(
-            "Start a countdown timer in the Echo Show 5 Clock app. 1 to 86400 seconds.",
+            "Start a countdown timer in the Echo Show 5 Clock app and show the remaining time on a card. 1 to 86400 seconds.",
             required = mapOf("seconds" to prop("integer", "Timer length in seconds, 1-86400")),
             optional = mapOf("label" to prop("string", "Short timer label")),
         ),
@@ -151,11 +161,12 @@ object AppSkills {
         ),
         DISPLAY_HOME to spec("Bring the Echo Muse screen back to the front, closing the view of other apps."),
         DISPLAY_SHOW to spec(
-            "Show a card with a title and text and/or a list on the Echo Show 5 screen, e.g. a recipe, schedule or shopping list. The user closes it.",
+            "Show a card with a title and text and/or a list on the Echo Show 5. Use it without being asked whenever you talk about trains, shopping or a schedule, with the matching kind. A new card replaces the old one.",
             required = mapOf("title" to prop("string", "Card title, up to $MAX_TITLE characters")),
             optional = mapOf(
                 "body" to prop("string", "Text, up to $MAX_BODY characters; line breaks allowed"),
-                "items" to prop("array", "List of up to $MAX_ITEMS strings"),
+                "items" to prop("array", "List of up to $MAX_ITEMS strings. For train and schedule: time | what | note, e.g. 10:00 | 歯医者 | 駅前"),
+                "kind" to prop("string", "Layout: train, shopping, schedule or plain (default)"),
             ),
         ),
         DISPLAY_ASK to spec(
@@ -208,6 +219,11 @@ object AppSkills {
                 "change" to prop("integer", "-100 to 100, added to the current volume"),
             ),
         ),
+        WEATHER_SHOW to spec(
+            "Show the weather of today, tomorrow and the week on a card and return it. Use it whenever the user asks about the weather, also without being asked to show it.",
+            optional = mapOf("place" to prop("string", "Japanese city name; omit for the user's own place")),
+            timeoutMs = 30_000,
+        ),
         WEATHER_OPEN to spec("Open the detailed Yahoo! Japan weather page for the place of the weather chart."),
     )
 
@@ -246,12 +262,15 @@ object AppSkills {
         }
         DISPLAY_HOME -> ParseResult.Ok(SkillAction.ShowHome)
         DISPLAY_SHOW -> {
+            val kind = if (params.isNull("kind")) CardKind.PLAIN else CardKind.fromWire(params.optString("kind").trim().lowercase())
             val card = DisplayCard(
                 title = cleanText(params.optString("title", ""), MAX_TITLE),
                 body = cleanBody(params.optString("body", "")),
                 items = strings(params, "items", MAX_ITEM).orEmpty().take(MAX_ITEMS),
+                kind = kind ?: CardKind.PLAIN,
             )
             when {
+                kind == null -> ParseResult.Invalid("kind must be one of ${CardKind.forMuse.joinToString { it.wire }}")
                 card.title.isEmpty() -> ParseResult.Invalid("title must not be empty")
                 card.body.isEmpty() && card.items.isEmpty() -> ParseResult.Invalid("body or items is needed")
                 else -> ParseResult.Ok(SkillAction.ShowCard(card))
@@ -315,6 +334,9 @@ object AppSkills {
                 else -> ParseResult.Ok(SkillAction.Volume(volume, change))
             }
         }
+        WEATHER_SHOW -> ParseResult.Ok(
+            SkillAction.ShowWeather(if (params.isNull("place")) null else cleanText(params.optString("place"), MAX_LABEL).ifEmpty { null }),
+        )
         WEATHER_OPEN -> ParseResult.Ok(SkillAction.OpenWeather)
         else -> ParseResult.Invalid("unknown command: $name")
     }

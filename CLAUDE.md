@@ -35,7 +35,8 @@ README は Windows 前提（`gradlew.bat`, `pwsh`）だが、ここでは **WSL�
 | `youtube.play` | YouTube で〇〇を流して（動画で見せて） | YouTube 検索ページ（デスクトップ UA）から最初の `videoRenderer` を取る。既定は音だけで Muse の画面のまま、`video=true` の時だけ動画の画面。下の「YouTube の再生」 |
 | `media.control` | 一時停止 / 次の曲 | `AudioManager.dispatchMediaKeyEvent` |
 | `display.home` | Muse の画面に戻って | 既存の `wakeDisplayAndBringToFront()` |
-| `display.show` | 買い物リストを画面に出して | 文章と一覧のカード（`DisplayCard`）。ユーザーが閉じるまで表示 |
+| `display.show` | 買い物リストを画面に出して | 文章と一覧のカード（`DisplayCard`）。`kind` が train / shopping / schedule なら大きな情報カード（下の「情報カード」）。ユーザーが閉じるまで表示（電車だけ自動で閉じる） |
+| `weather.show` | 天気は？ / 東京の天気は？ | 今日・明日・週間の天気のカード。`place` を渡すと、待機画面の場所を変えずに別の町を出す |
 | `display.ask` | 画面のボタンで選ばせて | 2〜4個のボタン。最大60秒待って `{answered, choice}` を返す。Muse 本体の送信許可の代わりにはならない |
 | `display.show_image` | 猫の絵を描いて Echo に出して | Muse のパソコン上の画像を `GET /fs/raw/<path>`（`protocol/VmFiles.kt`）で受け取り全画面表示。✕か `duration_ms` で閉じる |
 | （命令ではない）`delta.presentation` | 猫の絵を描いて | Muse が元から持つ「画面に見せる」合図。`/chat/subscribe` で届く。`kind=image` は `image_path` を全画面表示、ほかの種類は `fallback_text` をカードで出す。頼んだ機器（`chat_context.device_id`）がこの Echo の時だけ。ログは `presentation kind=…` |
@@ -49,6 +50,12 @@ README は Windows 前提（`gradlew.bat`, `pwsh`）だが、ここでは **WSL�
 
 再生中の曲（`ui/NowPlaying.kt`）: 待機画面の天気の下に、曲名・アーティスト・ジャケット・前/停止/次のボタンを出す。全アプリと Bluetooth（iPhone）の MediaSession を読むので「通知へのアクセス」が必要。一時停止から約2分で消える。Muse のメモは同じ場所に優先して出る。天気は常に表示。
 
+情報カード（`skills/InfoCards.kt`, `MainActivity.fillInfoCard`、2026-12-24）: 天気・タイマー・電車・買い物・予定を大きく1枚だけ出し、新しいカードに差し替える（待機中は全画面、通話中は会話の上）。画像は前からの全画面表示。Echo が自分で分かるもの（家の天気、動いているタイマーの残り）は、話した言葉のキーワードですぐ出す（`InfoCards.keyword`。よその町や「天気がいいね」は出さない。選択肢のカードが出ている時も出さない）。電車・買い物・予定は中身を Muse しか知らないので、Muse が会話から判断して `display.show` で出す（`DEVICE_GUIDE_MD` で頼んでいる）。項目は「時刻 | 内容 | 補足」。天気と電車は、待機中に2分触らないと閉じる。タイマーのカードは画面を前に出さない（`toFront = false`。時計アプリの起動中に Muse の画面を前へ戻すと、タイマーが始まらない）。時計アプリで止めてもカードには伝わらないので、「止める・変える」を押すとカードを閉じて時計アプリを開く。試す: 上の ACTION_RUN_SKILL で name=`chat.keyword`、params に `{"text":"明日の天気は？"}`。
+
+天気カード（`ui/ForecastView.kt`, `Forecast.week`、2026-12-24）: 待機画面の24時間グラフを押すと開く（前は Yahoo!天気アプリへ移動していたが、ユーザーの希望でやめた。アプリは声で `weather.open`）。Yahoo!天気アプリにならい、上に今日と明日（前日との差、6時間ごとの降水確率）、下にそのあと6日。待機画面に週間天気を常に出す枠は、場所を取るのでやめた（ユーザーの希望）。天気は1日分の値ではなく1時間ごとの予報から選ぶ（1日分の値は、過ぎた雨や降水8%の小雨まで「雨」にするため）。
+
+少し暗くする待機（`MainActivity.updateCalm`、2026-12-24）: 待機画面を1分触らないと、黒を35%重ねる。触ると戻り、そのタップはそのまま効く。カード・画像・設定を出している間は暗くしない。夜の時間帯は前からの自動消灯が優先。
+
 Muse からのメッセージ（`protocol/ChatFeed.kt`, `ChatInbox.kt`）: `/chat/subscribe` を購読し、Muse が自発的に送ったものだけを出す。最新の1件を Muse の下のチャット欄に常に出し、右上の赤い印に新着の件数を出す。押すと最近50件の全文が開いて既読になる。つながるたびに `GET /chat/history?limit=100` で読み直すので、再起動や切断中の分も戻る（履歴は直近100件しか遡れないので、本文は `files/chat-messages.json` に50件まで残す。2026-12-21 にユーザーが了承。ペアリング解除で消す）。スマホで打った質問への返事は、部屋の人に見えるので出さない。判定は返信先 ID、なければ直前90秒以内にユーザーの発言があるか。予約の知らせは `metadata.message_kind=scheduled_delivery`（通話中に頼むと `voice_call_id` も付くので先に判定）、通話で話した言葉は `source` が `runtime.voice…`。`agent.status` の `needs_approval` と `approvals.snapshot` で許可待ちも出す。本物での動作はユーザーが確認済み（ログ `EchoMuse` に `chat message` / `chat answer` と出る。本文は記録しない）。見本を出す: 上の ACTION_RUN_SKILL で name=`chat.event`、params にイベントの JSON。
 
 待機画面の「声で送る」（`audio/VoiceNote.kt`, `protocol/ChatSend.kt`, `EchoMuseService.toggleVoiceNote`）: 通話を始めずに頼む。押して話し、約2秒黙るか「今すぐ送る」で（録音中は左のボタンが「取り消し」になる）、録音（最大30秒）を `POST /chat/stream` に音声メモとして送る。文字起こしは Muse 側（SDK によると `/api/voice/dictation` は今は動いていない）。返事は文字だけで、声は出ない。返事のイベントには機器名が付かず、`ChatInbox` では「Muse からのメッセージ」として届く（2026-12-21 に実機で確認）。チャット欄と一覧には、Muse からのメッセージと、この Echo での会話の両方を並べる（`MessageLog.chat`）。会話は `files/talk-lines.json` に60件まで残し、ペアリング解除で消す。マイクを使わない試験: 24kHz の WAV を `files/voice-note-test.wav` に置き、上の ACTION_RUN_SKILL で name=`chat.voice_file`（本物の Muse に送られる）。
@@ -57,7 +64,7 @@ Muse からのメッセージ（`protocol/ChatFeed.kt`, `ChatInbox.kt`）: `/cha
 Echo に入れ直す前に、記録の `call phase` を見て通話中でないことを確かめる（入れ直すと通話が切れる）。
 
 画面の部品の決まり（2026-12-21、ユーザーの指摘）: 押せるものだけを、塗りつぶした丸いボタンにする（緑 `mint`＝主な操作、紺 `0xFF2B3A6B`＝ふつう、赤＝終了）。状態は背景も縁もない色つきの文字。お知らせの枠は角を小さく（8px）する。
-通話が自動で切れるまで: 黙って30秒は「話してください」のまま、そのあと5秒の秒読み（ユーザーの希望。`CallSilenceTimer`）。待つ間もマイクの音は Muse に送られる。
+通話が自動で切れるまで: 黙って15秒は「話してください」のまま、そのあと5秒の秒読み（ユーザーの希望。2026-12-24 に30秒から短縮。`CallSilenceTimer`）。待つ間もマイクの音は Muse に送られる。
 
 通話の状態（`ui/CallStatusView.kt`）: 会話の上の小さな文字1か所だけで示し、画面の枠と同じ色にする（大きい・濃い・くるくる回る印は、ユーザーの希望でやめた）。水色＝話してよい（声に合わせて棒が動く）、紫＝待つか作業中（作業中は話しかけてもよい）、緑＝Muse が話す、黄＝もうすぐ切れる、赤＝マイク OFF。Muse の頭の上の枠は、検索など中身のある作業の時だけ出す。水色へは1秒続いた時だけ変える（`steadyTurn`。作業の合間の一瞬で色が行き来しないため）。
 動画の切り替え（`showClip`）: 前の動画の最後の絵に重ねて0.25秒でふわっと変える。縮む演出は動画の四角いふちが見えるのでやめた。動画が始まるまでの絵は `idle` の1コマ目（アカウントの静止画は背景が灰色で四角く見える）。

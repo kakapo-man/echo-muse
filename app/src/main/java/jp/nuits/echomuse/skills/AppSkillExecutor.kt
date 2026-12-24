@@ -11,6 +11,7 @@ import android.util.Log
 import android.view.KeyEvent
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
 import jp.nuits.echomuse.weather.WeatherReport
 import jp.nuits.echomuse.weather.WeatherSources
@@ -28,6 +29,10 @@ interface SkillHost {
     /** Null when the place name is unknown. */
     fun setWeatherPlace(name: String?): WeatherReport?
     fun weatherUrl(): String
+
+    /** Puts the week on a card. Null when the place is unknown or there is no forecast yet. */
+    fun showWeather(place: String?): WeatherReport?
+    fun timerStarted(seconds: Int, label: String?)
 
     /** Null when the picture is on screen, otherwise why it is not. */
     fun showImage(path: String, caption: String, seconds: Int?): String?
@@ -90,6 +95,7 @@ class AppSkillExecutor(
                 putExtra(AlarmClock.EXTRA_SKIP_UI, true)
                 action.label?.let { putExtra(AlarmClock.EXTRA_MESSAGE, it) }
             })
+            host.timerStarted(action.seconds, action.label)
             ok(JSONObject().put("seconds", action.seconds))
         }
         SkillAction.ShowAlarms -> {
@@ -140,6 +146,8 @@ class AppSkillExecutor(
             if (playing == null) fail("failed: ${action.app.wire} music did not start playing")
             else ok(JSONObject().put("title", playing.title).put("artist", playing.artist))
         }
+        is SkillAction.ShowWeather -> host.showWeather(action.place)?.let { ok(week(it)) }
+            ?: fail("failed: no forecast for this place")
         SkillAction.OpenWeather -> {
             start(weatherIntent(context, host.weatherUrl()))
             ok()
@@ -155,6 +163,13 @@ class AppSkillExecutor(
         }
         return json
     }
+
+    private fun week(report: WeatherReport) = summary(report).put("days", JSONArray().apply {
+        report.forecast.week(LocalDateTime.now()).forEach {
+            put(JSONObject().put("date", it.date.toString()).put("weather", WeatherSources.describe(it.code))
+                .put("max_c", it.max).put("min_c", it.min).put("rain_percent", it.rainPercent ?: JSONObject.NULL))
+        }
+    })
 
     private fun playYouTube(query: String, video: Boolean): JSONObject {
         val request = Request.Builder()

@@ -5,7 +5,6 @@ import jp.nuits.echomuse.R
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.KeyguardManager
-import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -87,8 +86,9 @@ import jp.nuits.echomuse.service.EchoMuseUiState
 import jp.nuits.echomuse.service.ErrorSeverity
 import jp.nuits.echomuse.service.ScreenStage
 import jp.nuits.echomuse.service.VoiceNoteState
-import jp.nuits.echomuse.skills.AppSkillExecutor
+import jp.nuits.echomuse.skills.CardKind
 import jp.nuits.echomuse.skills.DisplayCard
+import jp.nuits.echomuse.skills.InfoCards
 import jp.nuits.echomuse.wakeword.WakeSensitivity
 import jp.nuits.echomuse.weather.Almanac
 import java.time.Instant
@@ -276,6 +276,9 @@ class MainActivity : Activity() {
     private lateinit var nightView: TextView
     private lateinit var cardPanel: LinearLayout
     private lateinit var weatherView: WeatherView
+    private lateinit var calmView: View
+    private var cardClock: TextView? = null
+    private var cardCountdown: TextView? = null
     private lateinit var wallpaper: WallpaperFader
     private lateinit var nowPlayingPanel: FrameLayout
     private var columnSpread: Boolean? = null
@@ -387,6 +390,12 @@ class MainActivity : Activity() {
     companion object {
         /** Unused for this long in the night hours: the screen goes dark. */
         private const val NIGHT_IDLE_MS = 60_000L
+
+        /** Unused for this long at other times: a little darker, but still easy to read. */
+        private const val CALM_IDLE_MS = 60_000L
+        private const val CALM_ALPHA = .35f
+        private const val BRIEF_CARD_MS = 120_000L
+        private val CARD_FMT = DateTimeFormatter.ofPattern("M/d(E)  H:mm", Locale.JAPANESE)
         private val TIME_FMT = DateTimeFormatter.ofPattern("HH:mm")
         private val SECONDS_FMT = DateTimeFormatter.ofPattern(" ss")
         private val PICTURES = Regex("[\\uD83C-\\uD83E][\\uDC00-\\uDFFF]")
@@ -425,6 +434,8 @@ class MainActivity : Activity() {
                 if (updateNight(EchoMuseRuntime.state.value)) renderState(EchoMuseRuntime.state.value)
                 walk.tick(!dark && standbyContainer.isShown && hasWindowFocus() && settingsOverlay.visibility != View.VISIBLE,
                     EchoMuseRuntime.state.value.nightDimEnabled)
+                updateCalm(EchoMuseRuntime.state.value)
+                closeBriefCard(EchoMuseRuntime.state.value)
                 weatherView.update(EchoMuseRuntime.state.value.weather, LocalDateTime.now())
                 if (resumed && standbyContainer.isShown) {
                     wallpaper.update(EchoMuseRuntime.state.value.wallpapers, System.currentTimeMillis() / 3_600_000L)
@@ -632,19 +643,11 @@ class MainActivity : Activity() {
     private fun workClip(activity: MuseActivity?, assets: AvatarAssets): File? =
         assets.extraClips[AvatarSync.CLIP_MAKING].takeIf { activity?.code == AvatarSync.CLIP_MAKING } ?: assets.workingClip
 
-    private fun openWeather() {
-        try {
-            startActivity(AppSkillExecutor.weatherIntent(this, EchoMuseRuntime.weatherPageUrl()))
-        } catch (_: ActivityNotFoundException) {
-            // No browser installed: the chart itself stays useful.
-        }
-    }
-
     /** In a call the panel covers the conversation, not Muse and the buttons. */
     private fun renderCard(card: DisplayCard?, stage: ScreenStage) {
         val visible = card != null && stage != ScreenStage.SETUP
         cardPanel.visibility = if (visible) View.VISIBLE else View.GONE
-        val x = if (stage == ScreenStage.CALL) 358 else 486
+        val x = if (stage == ScreenStage.CALL) 358 else if (card == null || card.kind == CardKind.PLAIN) 486 else 16
         val at = cardPanel.layoutParams as FrameLayout.LayoutParams
         if (at.leftMargin != x) {
             at.leftMargin = x
@@ -654,12 +657,16 @@ class MainActivity : Activity() {
         if (card?.id == renderedCardId) return
         renderedCardId = card?.id
         cardPanel.removeAllViews()
+        cardClock = null
+        cardCountdown = null
         if (card == null) return
+        cardPanel.background = roundedBg(if (card.kind == CardKind.PLAIN) 0xFF1B2447.toInt() else 0xFF0C1838.toInt(), 28f, 0x3BFFFFFF, 1)
 
         fun line(value: String, size: Int, bold: Boolean = false) = label(value, size, bold).apply {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             setLineSpacing(4f, 1.05f)
         }
+        if (card.kind != CardKind.PLAIN) return fillInfoCard(card)
         val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         header.addView(line(card.title, 25, true).apply { maxLines = 3 }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         header.addView(
@@ -693,6 +700,73 @@ class MainActivity : Activity() {
             }
             cardPanel.addView(buttons, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = 10 })
         }
+    }
+
+    /** The large cards: what it is about and the time on top, then a layout for each kind. */
+    private fun fillInfoCard(card: DisplayCard) {
+        fun line(value: String, size: Int, bold: Boolean = false, color: Int = Color.WHITE) = label(value, size, bold).apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setLineSpacing(4f, 1.05f)
+            setTextColor(color)
+        }
+        val soft = 0xFFB4C1DF.toInt()
+        val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        header.addView(if (card.kind == CardKind.WEATHER) line(card.title, 28, true) else line(card.kind.heading, 20, true, mint), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        cardClock = line("", 20, color = soft).also { header.addView(it) }
+        header.addView(
+            roundButton(R.drawable.ic_close, "閉じる") { EchoMuseRuntime.closeCard(card.id, null) },
+            LinearLayout.LayoutParams(54, 54).apply { marginStart = 16 },
+        )
+        cardPanel.addView(header, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        cardPanel.addView(View(this).apply { setBackgroundColor(0x59FFFFFF) }, LinearLayout.LayoutParams(MATCH_PARENT, 1).apply { topMargin = 8 })
+        // The weather needs the height; its title is in the first line.
+        if (card.kind != CardKind.WEATHER) cardPanel.addView(line(card.title, 30, true).apply {
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = 14 })
+        val rest = LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = 14 }
+
+        when (card.kind) {
+            CardKind.WEATHER -> card.weather?.let { cardPanel.addView(ForecastView(this, it, LocalDateTime.now()), rest) }
+            CardKind.TIMER -> {
+                val time = label("", 150).apply { typeface = Typeface.create("sans-serif-light", Typeface.NORMAL) }
+                time.tag = card.endsAtMs
+                cardCountdown = time
+                cardPanel.addView(time, rest)
+                cardPanel.addView(label("止める・変える", 20, true).apply {
+                    background = roundedBg(0xFF2B3A6B.toInt(), 28f)
+                    setPadding(32, 0, 32, 0)
+                    setOnClickListener { EchoMuseRuntime.openTimers(card.id) }
+                }, LinearLayout.LayoutParams(WRAP_CONTENT, 60).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = 10 })
+            }
+            else -> {
+                val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                if (card.body.isNotEmpty()) content.addView(line(card.body, 22, color = soft).apply { setPadding(0, 0, 0, 10) }, MATCH_PARENT, WRAP_CONTENT)
+                if (card.kind == CardKind.SHOPPING) card.items.chunked(2).forEach { pair ->
+                    val row = LinearLayout(this)
+                    for (i in 0..1) row.addView(line(pair.getOrNull(i)?.let { "•  $it" }.orEmpty(), 27).apply { setPadding(0, 10, 16, 10) },
+                        LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                    content.addView(row, MATCH_PARENT, WRAP_CONTENT)
+                } else card.items.map(InfoCards::cells).forEach { cells ->
+                    val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, 10, 0, 10) }
+                    if (cells.size > 1) row.addView(line(cells[0], 28, true, mint), LinearLayout.LayoutParams(140, WRAP_CONTENT).apply { marginEnd = 14 })
+                    row.addView(line(if (cells.size > 1) cells[1] else cells.firstOrNull().orEmpty(), 27, true),
+                        LinearLayout.LayoutParams(0, WRAP_CONTENT, .7f))
+                    cells.getOrNull(2)?.let {
+                        row.addView(line(it, 21, color = soft), LinearLayout.LayoutParams(0, WRAP_CONTENT, .4f).apply { marginStart = 14 })
+                    }
+                    content.addView(row, MATCH_PARENT, WRAP_CONTENT)
+                    content.addView(View(this).apply { setBackgroundColor(0x26FFFFFF) }, MATCH_PARENT, 1)
+                }
+                cardPanel.addView(ScrollView(this).apply { addView(content, MATCH_PARENT, WRAP_CONTENT) }, rest)
+            }
+        }
+        updateCardTime()
+    }
+
+    private fun updateCardTime() {
+        cardClock?.let { view -> CARD_FMT.format(LocalDateTime.now()).let { if (view.text.toString() != it) view.text = it } }
+        cardCountdown?.let { it.text = InfoCards.remaining(it.tag as Long - SystemClock.elapsedRealtime()) }
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -888,6 +962,12 @@ class MainActivity : Activity() {
         rootFrame.addView(settingsOverlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         rootFrame.addView(perimeterView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         rootFrame.addView(dimScrimView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        calmView = View(this).apply {
+            setBackgroundColor(Color.BLACK)
+            alpha = 0f
+            isClickable = false
+        }
+        rootFrame.addView(calmView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         // Above everything, so that nothing shines at night.
         nightView = label("", 190).apply {
             typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
@@ -941,6 +1021,7 @@ class MainActivity : Activity() {
             // The touch that lights the screen must not press a button that could not be seen.
             wakingTouch = dark
             if (updateNight(EchoMuseRuntime.state.value)) renderState(EchoMuseRuntime.state.value)
+            updateCalm(EchoMuseRuntime.state.value)
         }
         if (wakingTouch) return true
         if (event.actionMasked == MotionEvent.ACTION_DOWN) walk.touch(true)
@@ -1016,7 +1097,7 @@ class MainActivity : Activity() {
             place(linkStatusView, 372, 28, 174, 64)
             weatherView = WeatherView(context).apply {
                 visibility = View.GONE
-                setOnClickListener { openWeather() }
+                setOnClickListener { EchoMuseRuntime.showWeather() }
             }
             place(weatherView, 0, 122, 440, 168)
             nowPlayingPanel = buildNowPlayingPanel()
@@ -1428,6 +1509,7 @@ class MainActivity : Activity() {
         if (dateTextView.text.toString() != dateText) {
             dateTextView.text = dateText
         }
+        updateCardTime()
         val age = Almanac.moonAge(Instant.now())
         val today = EchoMuseRuntime.state.value.weather?.forecast?.day(now.toLocalDate())
         val sun = if (today?.sunrise == null || today.sunset == null) "" else "\n🌅${SUN_FMT.format(today.sunrise)}  🌇${SUN_FMT.format(today.sunset)}"
@@ -1484,6 +1566,25 @@ class MainActivity : Activity() {
         return !want
     }
 
+    private var calm = false
+
+    /** A veil instead of the backlight, so that it is darker than whatever brightness the user has set. */
+    private fun updateCalm(st: EchoMuseUiState) {
+        val want = st.effectiveStage == ScreenStage.STANDBY && !dark && !st.nightDimEnabled &&
+            st.card == null && st.image == null && settingsOverlay.visibility != View.VISIBLE &&
+            SystemClock.uptimeMillis() - lastUse >= CALM_IDLE_MS
+        if (want == calm) return
+        calm = want
+        calmView.animate().alpha(if (want) CALM_ALPHA else 0f).setDuration(if (want) 1500 else 200).start()
+    }
+
+    private fun closeBriefCard(st: EchoMuseUiState) {
+        val card = st.card ?: return
+        if (card.kind.brief && st.effectiveStage == ScreenStage.STANDBY && SystemClock.uptimeMillis() - lastUse >= BRIEF_CARD_MS) {
+            EchoMuseRuntime.closeCard(card.id, null)
+        }
+    }
+
     private var lastBrightness: Float? = null
 
     private fun setBrightness(value: Float) {
@@ -1496,6 +1597,7 @@ class MainActivity : Activity() {
 
     private fun renderState(st: EchoMuseUiState) {
         updateNight(st)
+        updateCalm(st)
         if (dark) return
         val stage = st.effectiveStage
         if (stage != lastRenderedStage) {

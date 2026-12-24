@@ -68,6 +68,11 @@ class AppSkillsTest {
             parse("display.show", """{"title":"買い物","body":"a\nb\t","items":["牛乳",""," 卵 "]}"""),
         )
         invalid("display.show", """{"title":"買い物"}""")
+        assertEquals(
+            ParseResult.Ok(SkillAction.ShowCard(DisplayCard("今日", items = listOf("10:00 | 歯医者"), kind = CardKind.SCHEDULE))),
+            parse("display.show", """{"title":"今日","items":["10:00 | 歯医者"],"kind":"Schedule"}"""),
+        )
+        invalid("display.show", """{"title":"a","body":"b","kind":"timer"}""")
         invalid("display.show", """{"body":"x"}""")
         assertEquals(
             ParseResult.Ok(SkillAction.AskCard(DisplayCard("送る?", choices = listOf("はい", "いいえ")))),
@@ -142,6 +147,12 @@ class AppSkillsTest {
         assertEquals(ParseResult.Ok(SkillAction.SetWeatherPlace(null)), parse("weather.set_place"))
         assertEquals(ParseResult.Ok(SkillAction.SetWeatherPlace(null)), parse("weather.set_place", """{"place":null}"""))
         assertEquals(ParseResult.Ok(SkillAction.SetWeatherPlace("名古屋市")), parse("weather.set_place", """{"place":" 名古屋市 "}"""))
+    }
+
+    @Test
+    fun weatherCardPlaceIsOptional() {
+        assertEquals(ParseResult.Ok(SkillAction.ShowWeather(null)), parse("weather.show"))
+        assertEquals(ParseResult.Ok(SkillAction.ShowWeather("東京")), parse("weather.show", """{"place":"東京"}"""))
     }
 
     @Test

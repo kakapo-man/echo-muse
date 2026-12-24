@@ -2,7 +2,7 @@ package jp.nuits.echomuse.protocol
 
 /** One timer per call. Only the watchdog publishes countdown changes. */
 internal class CallSilenceTimer(private val onCountdown: (Int) -> Unit) {
-    /** The last five seconds are counted down, after thirty quiet ones. */
+    /** The last five seconds are counted down, after fifteen quiet ones. */
     private var timeoutMs = WAIT_MS
     private var sinceMs: Long? = null
     private var displayed = 0
@@ -38,6 +38,6 @@ internal class CallSilenceTimer(private val onCountdown: (Int) -> Unit) {
     }
 
     private companion object {
-        const val WAIT_MS = 35_000L
+        const val WAIT_MS = 20_000L
     }
 }

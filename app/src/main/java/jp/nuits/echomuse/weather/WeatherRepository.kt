@@ -30,6 +30,10 @@ class WeatherRepository(
         return report
     }
 
+    /** The forecast of another place, which is not kept. Null when the name is unknown. */
+    fun look(name: String): WeatherReport? =
+        WeatherSources.parseGeocode(get(WeatherSources.geocodeUrl(name)))?.let(::report)
+
     /** Goes back to the automatic location. */
     @Synchronized
     fun useCurrentLocation(): WeatherReport {
