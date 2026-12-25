@@ -1100,6 +1100,7 @@ class MainActivity : Activity() {
             // At night the button turns the light out now instead of in a minute.
             if (!st.nightDimEnabled && isNight(st)) {
                 lastUse = SystemClock.uptimeMillis() - NIGHT_IDLE_MS
+                roomUse = 0L // also right after leaving the room
                 updateNight(st)
             } else EchoMuseRuntime.toggleNightDim()
         }
