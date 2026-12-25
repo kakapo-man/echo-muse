@@ -48,7 +48,7 @@ export function makeCrab({ scene, night, shadow, free, route, puff, start }) {
   const cookie = new THREE.Mesh(new THREE.SphereGeometry(.026, 12, 8).scale(1, 1, .5), new THREE.MeshLambertMaterial({ color: "#C77A4A" })); cookie.visible = false; body.add(cookie);
 
   const pos = new THREE.Vector2(...start), was = pos.clone(), speed = new THREE.Vector2(), quat = new THREE.Quaternion(), tmp = new THREE.Vector3(), euler = new THREE.Euler(0, 0, 0, "ZYX");
-  let a = 0, path = [], goal = null, what = "idle", since = 0, seen = "", seenAt = 0, tapped = -99, trick = 0, playAt = -1, puffAt = 0, blinkAt = 2, hello = 0, snap = true, awake = -99, errand = null, errands = 0, lastErrand = -1, perch = null, leap = null, ground = 0, tight = 1, gameNow = -1;
+  let a = 0, path = [], goal = null, what = "idle", since = 0, seen = "", seenAt = 0, tapped = -99, trick = 0, playAt = -1, puffAt = 0, blinkAt = 2, hello = 0, snap = true, awake = -99, errand = null, errands = 0, apart = false, lastErrand = -1, perch = null, leap = null, ground = 0, tight = 1, gameNow = -1;
   const world = (x, y) => [pos.x + SIZE * (x * cos(a) - y * sin(a)), pos.y + SIZE * (x * sin(a) + y * cos(a))];
   const feet = FEET.map(([leg, x, y, pair]) => ({ leg, x, y, pair, s: y > 0 ? 1 : -1, p: world(x, y), from: [0, 0], to: [0, 0], u: 1 }));
   const springs = {}, soft = (name, goal, dt, w = 11, d = .7) => { const o = springs[name] ??= { x: goal, v: 0 }; if (snap) { o.x = goal; o.v = 0; } for (let l = dt; l > 1e-5; l -= 1 / 60) { const h = min(l, 1 / 60); o.v += (w * w * (goal - o.x) - 2 * d * w * o.v) * h; o.x += o.v * h; } return o.x; };
@@ -95,6 +95,8 @@ export function makeCrab({ scene, night, shadow, free, route, puff, start }) {
   const ERRANDS = [
     { at: [2.3, 2.85], what: "dance" }, { at: [2.7, 2.2], what: "wave" }, { at: [2.45, 1.0], what: "sleep" }, { at: [4.5, 2.3], what: "watch" }, { at: [3.4, 1.9], what: "dance" }, { at: [2.4, 1.7], what: "eat" },
     { at: [3.3, .6], what: "watch" }, { ...PLACES.work }, { ...SOFA, what: "sleep" },
+    { at: [2.2, .72], loop: [[2.2, .72], [2.28, 1.95], [1.16, 1.95], [1.16, .72]], n: 0, what: "watch" }, { at: [3.6, 2.4], loop: [[3.6, 2.4], [5.2, 2.4], [5.2, 1.9], [3.6, 1.9]], n: 0, what: "watch" }, // laps
+    { at: [4.9, 2.1], what: "drum" }, { at: [3.3, 2.8], what: "drum" },
   ];
   const ALONE = { work: 0, read: 32, tea: 32, doze: 45 }; // seconds beside Muse before it goes its own way
 
@@ -104,21 +106,24 @@ export function makeCrab({ scene, night, shadow, free, route, puff, start }) {
   /** [c]: spot and mode of Muse, T since when, pos, face (its heading at the spot), camera. */
   function update(t, dt, c) {
     const play = c.spot === "play", key = c.spot + (play || c.spot === "floor" ? c.goal.map((x) => x.toFixed(2)) : "");
-    if (key !== seen) { seen = key; seenAt = t; playAt = -1; errand = null; }
+    if (key !== seen) { seen = key; seenAt = t; playAt = -1; errand = null; apart = random() < .5; }
     let place = play || c.spot === "floor" ? { at: beside(c), what: "watch" } : PLACES[c.spot];
-    // It has a mind of its own: all the time while Muse works, now and then while Muse reads, drinks tea or dozes.
-    const own = c.mode === "do" ? ALONE[c.spot] : undefined;
+    // It has a mind of its own: all the time while Muse works and in half of the other scenes, now and then in the rest.
+    const own = c.mode !== "do" ? undefined : apart && !play && c.spot !== "floor" ? 0 : ALONE[c.spot];
     if (own === undefined || t - seenAt < own) errand = null;
     else if (!errand || t > errand.until) {
       if (errand && own && ++errands % 2 === 0) { seenAt = t; errand = null; } // back to Muse
       else { let k; do k = floor(random() * ERRANDS.length); while (k === lastErrand); lastErrand = k; errand = { ...ERRANDS[k], until: 1e9 }; }
     }
-    if (errand) { place = errand; if (errand.until === 1e9 && !leap && hypot(pos.x - (place.up ?? place.at)[0], pos.y - (place.up ?? place.at)[1]) < .07) errand.until = t + 9 + 9 * random(); }
+    if (errand?.loop && !leap && !perch && hypot(pos.x - errand.at[0], pos.y - errand.at[1]) < .12) errand = { ...errand, n: errand.n + 1, at: errand.loop[(errand.n + 1) % errand.loop.length], until: min(errand.until, t + 20) };
+    if (errand) { place = errand; if (errand.until === 1e9 && !errand.loop && !leap && hypot(pos.x - (place.up ?? place.at)[0], pos.y - (place.up ?? place.at)[1]) < .07) errand.until = t + 9 + 9 * random(); }
     let [gx, gy] = place.at, now = t - tapped < 3.2 ? "trick" : "", P = -1; gameNow = playAt < 0 ? -1 : (t - playAt) % PLAY;
     if (play && c.mode === "do") { if (playAt < 0 && hypot(pos.x - gx, pos.y - gy) < .06) playAt = t; if (playAt >= 0) P = (t - playAt) % PLAY; }
     const quick = .62; let look;
     if (P >= RUN[0] && P < RUN[1]) { // round Muse, sideways, always looking at it
       const w = c.face + 2 * PI * step(RUN[0], RUN[1], P); pos.set(c.pos.x + NEAR * 1.12 * sin(w), c.pos.y - NEAR * 1.12 * cos(w)); a = atan2(c.pos.y - pos.y, c.pos.x - pos.x); path = []; goal = [gx, gy]; now = "run";
+    } else if (P >= 0 && P < RUN[0]) { // comes a step closer to be patted
+      const d = NEAR - .11 * pulse(P, 2.2, 8.9, .8), k = min(1, dt * 8); pos.x += (c.goal[0] + d * sin(c.face) - pos.x) * k; pos.y += (c.goal[1] - d * cos(c.face) - pos.y) * k; path = []; goal = [gx, gy];
     } else if (perch && place.up !== perch.up && !leap && t - seenAt > .7) { leap = { at: t, from: [pos.x, pos.y, ground], to: [...perch.at, 0] }; perch = null; goal = null; path = []; }
     else if (!perch && !leap && (t - seenAt > .7 || play) && (now !== "trick" || play)) go(gx, gy);
     if (!perch && !leap && place.up && c.mode === "do" && !path.length && hypot(pos.x - place.at[0], pos.y - place.at[1]) < .06) { perch = place; leap = { at: t + .25, from: [pos.x, pos.y, 0], to: place.up }; }
@@ -152,6 +157,7 @@ export function makeCrab({ scene, night, shadow, free, route, puff, start }) {
     if (what === "idle" || what === "watch") { pitch = -.17; sy = .008 * w(.4); const s = pulse(T % 9, 5, 6.6, .3); wave(pulse(T % 19, 11, 14, .4)); ol = max(ol, .12 + .5 * s * max(0, w(2.6))); or = max(or, .12 + .5 * s * max(0, w(2.6, .5))); }
     if (what === "wave") wave(pulse(T % 7, .2, 4.6, .4));
     if (what === "type") { const on = pulse(T % 12, .6, 8, .5), l = max(0, w(2.2)), r = max(0, w(2.2, .5)); pitch = .05 * on; L = mix(POSE.tuck, POSE.clap, .75 * l * on); R = mix(POSE.tuck, POSE.clap, .75 * r * on); wave(pulse(T % 12, 8.6, 11.6, .4)); }
+    if (what === "drum") { const b = t * 2.6, l = max(0, sin(2 * PI * b)), r = max(0, -sin(2 * PI * b)), fill = floor(b / 4) % 3 === 2 ? 1 : 0; fast = true; L = mix(POSE.tuck, POSE.face, .7 * (fill ? l : max(0, sin(PI * b)))); R = mix(POSE.tuck, POSE.face, .7 * (fill ? r : max(0, -sin(PI * b)))); roll = .05 * sin(PI * b); h += .007 * abs(sin(PI * b)); glad = fill; }
     if (what === "eat") { // the cookie gets smaller
       const u = T % 16, left = 1 - floor(min(u, 9.9) / 2.5) * .22, bite = .5 + .5 * w(1.6), on = pulse(u, .2, 10.4, .5); both("clap", on * (.72 + .2 * bite)); ol = or = .22 * on + .1; pitch = -.04 + .05 * bite * on; cookie.visible = on > .4 && u < 10; cookie.position.set(.188, 0, .018 + .014 * bite); cookie.scale.setScalar(left); if (u > 10.4) wave(pulse(u, 11, 14.6, .4)); glad = u > 2 && u < 10 ? 1 : 0;
     }
@@ -168,6 +174,7 @@ export function makeCrab({ scene, night, shadow, free, route, puff, start }) {
       if (k === 1) { yaw = 0; a += dt * 2 * PI * (T < 1.6 ? 1.25 : 0); both("out", e); }
       if (k === 2) dance(e); if (k === 3) { wave(e); wave(e, -1); }
     }
+    if (errand) hello = 0; // busy with its own things
     // fold it all into joints
     air = hop > 0 || what === "leap" ? 1 : 0; tight = soft("tight", perch ? .74 : 1, dt); group.position.set(pos.x, pos.y, ground + hop * SIZE); group.rotation.z = a;
     body.position.set(soft("sx", sx, dt), soft("sy", sy, dt, 16, .6), soft("h", h, dt, fast ? 24 : 11, .6)); body.quaternion.setFromEuler(euler.set(soft("roll", roll, dt, 14, .55), soft("pitch", pitch, dt, 11, .6), soft("yaw", yaw, dt, 10, .7), "ZYX"));
@@ -177,7 +184,7 @@ export function makeCrab({ scene, night, shadow, free, route, puff, start }) {
   }
   const box = new THREE.Box3(new THREE.Vector3(-.2, -.2, -.01), new THREE.Vector3(.22, .2, .2)), hit = new THREE.Vector3();
   return {
-    group, update, get at() { return [pos.x, pos.y]; }, get z() { return ground; }, get what() { return what; }, get hello() { return hello; },
+    group, update, get at() { return [pos.x, pos.y]; }, get z() { return ground; }, get what() { return what; }, get alone() { return !!errand; }, set apart(x) { apart = x; }, get hello() { return hello; },
     /** Seconds into the game with Muse, or -1. */
     game(t) { return playAt < 0 ? -1 : (t - playAt) % PLAY; },
     touched(ray) { const own = ray.clone().applyMatrix4(group.matrixWorld.clone().invert()), p = own.intersectBox(box, hit); return p ? group.localToWorld(p.clone()).distanceTo(ray.origin) : 1e9; },

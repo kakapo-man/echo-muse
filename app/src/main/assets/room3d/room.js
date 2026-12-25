@@ -406,13 +406,13 @@ function act(dt) {
   if (doing && spot === "play") { // waves, bends down to pat the crab, two high fives, turns with it as it runs round, dances
     const P = crab.game(t), greet = P < 0 ? .6 * pulse(T % 5, .4, 3.4, .4) : pulse(P, .1, 3, .4), pat = pulse(P, 3, 8.2, .7), five = max(pulse(P, 9, 10, .22), pulse(P, 10.5, 11.5, .22)), run = pulse(P, RUN[0], RUN[1], .5), end = pulse(P, RUN[1] + .3, PLAY, .5), b = sin(t * 5.8), hop = abs(cos(t * 5.8)), to = (h, p, k) => h.map((v, i) => v + (p[i] - v) * k);
     const round = P < 0 ? 0 : 2 * PI * step(RUN[0] + .25, RUN[1] + .25, P); quat.copy(upright(S.face + round)); muse.quaternion.copy(quat); heading = S.face;
-    nod = 17 + 6 * pat; lh = to(lh, [.45 + .06 * w(2), -.14, .80], greet); lean += 7 * greet; bx = 37 * pat + 9 * five;
+    nod = 17 - 6 * pat; lh = to(lh, [.45 + .06 * w(2), -.14, .80], greet); lean += 7 * greet; bx = 21 * pat + 9 * five;
     if (pat) { // the palm lies on the crab's back, wherever that is; the other hand rests on the knee
-      const palm = body.worldToLocal(crab.back(.015 + .035 * w(1.1), .02 * w(.55)).add(V(0, 0, .094 + .010 * w(2.2) + .30 * (1 - step(3.5, 4.7, P) * (1 - step(7.3, 8, P)))))); lh = to(lh, [palm.x, palm.y, palm.z + .1], pat); rh = to(rh, [-.25, -.17, .30], pat);
-    } lh = to(lh, [.17, -.415, .535], five);
+      const off = 1 - step(3.5, 4.7, P) * (1 - step(7.3, 8, P)), palm = body.worldToLocal(crab.back(.015 + .035 * w(1.1), .02 * w(.55)).add(V(0, 0, .094 + .010 * w(2.2) + .07 * off))); lh = to(lh, [palm.x + .30 * off, palm.y + .10 * off, palm.z + .1], pat); // reaches out from the side, not past the face rh = to(rh, [-.25, -.17, .30], pat);
+    } lh = to(lh, [.20, -.415, .525], five);
     lh = to(lh, [.36, -.30, .58 + .06 * w(3)], run); rh = to(rh, [-.36, -.30, .58 - .06 * w(3)], run); muse.position.z += .03 * run * abs(w(1.7)) + .05 * hop * end;
     by += 12 * b * end; bz += 9 * b * end; lh = to(lh, [.38, -.08, .84 + .05 * b], end); rh = to(rh, [-.38, -.08, .84 - .05 * b], end); lean += 11 * sin(t * 5.8 - .7) * end; if (end > .5 || (pat > .5 && t % 3 < 1.6)) blinkNow = .13;
-    if ((pat > .8 || five > .8) && t > noteAt) { noteAt = t + 2.4; hearts(crab.top()); } if (end > .9 && t > noteAt) { noteAt = t + .6; drift(notes, muse.localToWorld(V((random() - .5) * 1.2, 0, .9))); }
+    if (((pat > .8 && P > 4.6) || five > .8) && t > noteAt) { noteAt = t + 2.4; hearts(crab.top()); } if (end > .9 && t > noteAt) { noteAt = t + .6; drift(notes, muse.localToWorld(V((random() - .5) * 1.2, 0, .9))); }
   }
   // the crab waves: Muse looks at it
   const hello = crab.hello * (doing && spot !== "sleep" && spot !== "play" && spot !== "doze" && spot !== "music" ? 1 : 0) * (t - poked > 3 ? 1 : 0);
@@ -522,4 +522,4 @@ renderer.setAnimationLoop((now) => {
     report({ level, scale, fps: +(gaps.length / measure).toFixed(1), slow5: Math.round(gaps[Math.floor(gaps.length * .95)]), tris: renderer.info.render.triangles, calls: renderer.info.render.calls, gpu: x && gl.getParameter(x.UNMASKED_RENDERER_WEBGL), glError: gl.getError() });
   }
 });
-window.room = { get at() { return [pos.x, pos.y]; }, get mode() { return mode; }, setHome, setWide(x) { wide = x ? 1 : 0; az = el = 0; }, skip(x) { for (let k = 0; k < x * 30; k++) { t += 1 / 30; act(1 / 30); pet(1 / 30); film(1 / 30); } }, screen(x, y, z) { const c = V(x, y, z).project(camera), b = el0.getBoundingClientRect(); return [b.left + (c.x + 1) / 2 * b.width, b.top + (1 - c.y) / 2 * b.height]; }, part(z) { const v = muse.localToWorld(V(0, -.2, z)); return this.screen(v.x, v.y, v.z); }, next, goTo, touch, get spot() { return spot; }, crab, limbs: () => [0, 1].map((k) => [arms[k], fore[k]].map((b) => b.getWorldPosition(V(0, 0, 0))).concat([fore[k].localToWorld(V(0, 0, ARM / 2))])) };
+window.room = { get at() { return [pos.x, pos.y]; }, get mode() { return mode; }, setHome, setWide(x) { wide = x ? 1 : 0; az = el = 0; }, skip(x) { for (let k = 0; k < x * 30; k++) { t += 1 / 30; act(1 / 30); pet(1 / 30); film(1 / 30); } }, screen(x, y, z) { const c = V(x, y, z).project(camera), b = el0.getBoundingClientRect(); return [b.left + (c.x + 1) / 2 * b.width, b.top + (1 - c.y) / 2 * b.height]; }, part(z) { const v = muse.localToWorld(V(0, -.2, z)); return this.screen(v.x, v.y, v.z); }, next, goTo, touch, get spot() { return spot; }, crab, muse, limbs: () => [0, 1].map((k) => [arms[k], fore[k]].map((b) => b.getWorldPosition(V(0, 0, 0))).concat([fore[k].localToWorld(V(0, 0, ARM / 2))])) };
