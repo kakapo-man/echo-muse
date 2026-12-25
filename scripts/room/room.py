@@ -434,9 +434,17 @@ muse.data.shade_smooth()
 FACE, FACE_SIZE, POWER = Vector((0, -.150, .765)), Vector((.188, .105, .138)), 2.7
 
 
+def front(x, z):
+    """The front of the body, on which the face lies."""
+    total = 0
+    for k in range(-3, 4):
+        q = min(1, max(BODY[0][0], z + k * .012))
+        total += next(r0 + (r1 - r0) * (q - z0) / (z1 - z0) for (z0, r0), (z1, r1) in zip(BODY, BODY[1:]) if z0 <= q <= z1)
+    return -.84 * math.sqrt(max(0, (total / 7) ** 2 - x * x))
+
+
 def on_face(x, z):
-    q = 1 - abs(x / FACE_SIZE.x) ** POWER - abs((z - FACE.z) / FACE_SIZE.z) ** POWER
-    return FACE.y - FACE_SIZE.y * max(q, 0) ** (1 / POWER)
+    return front(x, z) - .008
 
 
 step = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(min(1, max(0, (x - a) / (b - a))))
@@ -530,6 +538,9 @@ a = skin.node_tree.nodes.new("ShaderNodeVertexColor")
 a.layer_name = "Col"
 skin.node_tree.links.new(a.outputs[0], skin.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
 plate = ball(1, FACE, skin, FACE_SIZE, head, POWER)
+for v in plate.data.vertices:  # laid on the curve of the body, its rim inside the fur
+    u = min(1, abs(v.co.x / FACE_SIZE.x) ** POWER + abs(v.co.z / FACE_SIZE.z) ** POWER)
+    v.co.y = front(v.co.x, v.co.z + FACE.z) - FACE.y + (-.008 + .012 * u ** 3 if v.co.y < 0 else .03)
 col = plate.data.color_attributes.new("Col", "FLOAT_COLOR", "POINT")
 base, blush = Vector(rgb("F6D9B8")), Vector(rgb("EE8F80"))
 for v, c in zip(plate.data.vertices, col.data):
@@ -539,8 +550,8 @@ INK = mat("ink", "0B0A0A", .12)
 GLINT = mat("glint", "FFFFFF", .3, glow=1)
 eyes = []
 for s in (1, -1):
-    e = ball(.0195, (s * .083, on_face(.083, .782) + .004, .782), INK, (.92, .5, 1.1), head)
-    e["glint"] = ball(.0048, (-.006, -.0088, .0085), GLINT, parent=e)
+    e = ball(.0195, (s * .083, on_face(.083, .782) - .001, .782), INK, (.92, .38, 1.1), head)
+    e["glint"] = ball(.0048, (-.006, -.0064, .0085), GLINT, parent=e)
     eyes.append(e)
 mz = .738
 curve([(x, on_face(x, mz) - .001, mz - .011 * (1 - (x / .027) ** 2)) for x in (-.027, -.014, 0, .014, .027)], .0032, INK, head)
@@ -622,7 +633,7 @@ elif shot == "read":
         turn("head", 13 - 13 * glance, 5 * scan * (1 - glance) - 25 * glance, 5 * glance)
         lift = .008 * wave(t, 3)
         pages.location = (0, -.36, .40 + lift)
-        pages.rotation_euler = (math.radians(-38), 0, 0)
+        pages.rotation_euler = (math.radians(41), 0, 0)  # open towards Muse's eyes
         leaf.rotation_euler.z = .30 + (pi - .60) * flip if t < 11.9 else .30
         reach = pulse(t, 5.3, 7.4, .6)
         hands["L"].location = (.20 - .25 * step(6, 7.1, t) * reach, -.33 - .04 * reach, .37 + lift + .12 * reach)
@@ -653,11 +664,11 @@ elif shot == "tea":
         sip = max(pulse(t, 1.4, 4.2, .9), pulse(t, 6.4, 8.8, .9))
         turn("body", 1 - 3 * sip + .8 * wave(t, 3), 0, .8 * wave(t, 2))
         turn("head", 5 - 9 * sip, -20 * pulse(t, 4.3, 6.5, .6), 3 * wave(t, 2))
-        y, z = -.40 + .055 * sip, .40 + .19 * sip
+        y, z = -.40 + .008 * sip, .40 + .265 * sip
         mug.location = (0, y, z)
-        mug.rotation_euler = (math.radians(38) * sip, 0, 0)
+        mug.rotation_euler = (math.radians(-49) * sip, 0, 0)
         for n, s in (("L", 1), ("R", -1)):
-            hands[n].location = (s * .125, y + .05, z + .015)
+            hands[n].location = (s * .135, y + .05 + .03 * sip, z + .02 - .08 * sip)
         for e in eyes:
             e.scale.z = min(blink(t, (.7, 5.2, 9.4)), 1 - .85 * step(.75, .98, sip))
 else:
