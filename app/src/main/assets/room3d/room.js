@@ -300,7 +300,7 @@ const LIE = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().mak
 let spot = q.get("at") ?? ORDER[0], turnNo = ORDER.indexOf(spot), mode = "do", since = 0, path = [], heading = SPOTS[spot].face, jump = null, wave = -9, t = 0, stay = num("stay", 14);
 const pos = V(...SPOTS[spot].seat), quat = new THREE.Quaternion(), upright = (a) => new THREE.Quaternion().setFromAxisAngle(Z, a);
 quat.copy(SPOTS[spot].lie ? LIE : upright(heading));
-let poked = -9, kind = "", look = [0, 0], lampOn = true;
+let poked = -99, kind = "", look = [0, 0], lampOn = true;
 let settled = 1; // 0 walking .. 1 sitting or lying
 const turnTo = (b, x, y, z) => b.rotation.set(x * PI / 180, -z * PI / 180, y * PI / 180, "ZXY");
 const hand = (k, x, y, z) => { // in Muse's own space, as if the body stood still; the elbow goes outwards and down

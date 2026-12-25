@@ -101,6 +101,8 @@ Google のアプリは入れない方針: この ROM には Google Play 開発�
 
 アバターの動き（`protocol/AvatarSync.kt`, `MainActivity.standbyClip` / `renderCall`）: 動画はすべて Muse の `/api/gadget/identity` から届くもの。`agent.status` の `activity_code` で切り替え、`activity_text` を頭の上の枠に出す。作業中＝`working`、`making_something`＝光る玉、作り終わり＝`milestone_level_up`（星とマント）、ほかの作業の終わり・新着・許可待ち・2〜5分ごと＝`waking`（伸び）、通話で Muse が話す時＝`call_idle`（縦長なので正方形に切り抜く）。通話の段階は実際に音が出ているかで決める（返事が開いたまま黙って作業している間は「考えています」）。`connecting` は `idle` と、`waiting_for_subagents` は `working` と同じ動画なので使わない（2026-12-21 時点）。
 
+「Muse 再接続中…」のままの時: ログの `link ended: …` を見る。`UNREACHABLE` は Muse 側のクラウドのパソコンが眠っている印で、Echo は `/vm/wake` で起こす頼みを送る（`asked Muse's computer to wake: <番号>`）。2026-12-26 0:30 は 401 で断られた（断られると SDK の決まりで10分は頼まない）。SDK によると、スマホの Muse アプリは開く時にこのパソコンを起こす。
+
 Bluetooth で曲名は出るのに音が出ない時: `dumpsys bluetooth_manager` の「A2DP Sink State」の Active peer が、つながっている iPhone と違うアドレスのままになっている（音が捨てられる）。`adb shell am force-stop com.android.bluetooth` で消え、自動で再起動する。その後 iPhone からつなぎ直す。`svc bluetooth disable` は Killed になり効かない。
 
 YouTube の再生（`skills/NewPipePlayer.kt`、2026-12-21 に実機で確認）: 音だけの時は、NewPipe 0.29.1 が車載画面向けに公開している再生サービス（MediaBrowserService）につなぎ、`playFromMediaId("//org.schabi.newpipe/item/stream/0?url=…")` で頼む。NewPipe は「通知へのアクセス」を持つアプリを受け入れる。つながらない時は動画で開く。動画は `watch?v=` のリンクを渡す。NewPipe に曲が残っていると動画が自動で始まらないので、先に `MainPlayer.CLOSE` を送って閉じる。NewPipe の「優先する開くアクション」は「動画プレイヤー」のままにする（バックグラウンドにすると `video=true` でも音だけになる）。通話中に曲を流すと、Muse の返事が終わって3秒後に通話を切り、それまでマイクには無音を送る（`endCallForMusic`）。履歴は `MUSIC`（音だけ）と `VIDEO` に分ける。

@@ -2925,6 +2925,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 )
 
                 val outcome = runControlSession(ownerKey, session, stopDef)
+                Log.i(TAG, "link ended: $outcome after ${(SystemClock.elapsedRealtime() - sessionStartMs) / 1000} s")
                 if (!isActive) break
                 if (!st.pairingMatchesOwner(ownerKey)) continue
 
@@ -2938,6 +2939,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                         wakeGate.request(ownerKey, vmId) {
                             val current = st.loadPairing()?.takeIf { it.ownerKey() == ownerKey } ?: return@request null
                             MuseApi.wakeVm(current.accessToken, vmId, ServerHosts.apiRoot(current.apiUrlV2))
+                                .also { Log.i(TAG, "asked Muse's computer to wake: ${it?.status}") }
                         }
                         delay(5000L)
                     }
