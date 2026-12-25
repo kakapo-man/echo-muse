@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "./lib/RoundedBoxGeometry.js";
+import { makeCrab, RUN, PLAY } from "./crab.js";
 
 // ?level=1..5  &night=1  &scale=0.75 (drawing size)  &bare=1 (no buttons)  &measure=20 (seconds, then report)  &app=1 (inside Echo Muse, see RoomLive.kt)
 const q = new URLSearchParams(location.search), num = (k, d) => +(q.get(k) ?? d);
@@ -87,10 +88,10 @@ box([.62, 1.25, .035], [1.42, 3.1, DESK], OAK, .012);
 for (const x of [1.17, 1.67]) for (const y of [2.54, 3.66]) rod([x, y, 0], [x, y, DESK], .018, OAK);
 box([.24, .34, .014], [1.30, 3.1, DESK + .026], STEEL); box([.15, .28, .002], [1.28, 3.1, DESK + .034], BLACK);
 box([.012, .34, .23], [1.455, 3.1, DESK + .137], STEEL, 0, [0, .244, 0]);
-lathe([[.036, 0], [.04, .075], [.034, .075], [.032, .01]], [1.38, 2.72, DESK + .018], TERRA);
+lathe([[.036, 0], [.04, .075], [.034, .075], [.032, .01]], [1.6, 3.33, DESK + .018], TERRA);
 rod([1.55, 3.52, DESK], [1.60, 3.52, DESK + .3], .008, BLACK); rod([1.60, 3.52, DESK + .3], [1.42, 3.42, DESK + .42], .008, BLACK);
 lathe([[.06, 0], [.06, .015]], [1.55, 3.52, DESK + .018], BLACK); lathe([[.065, 0], [.03, .08], [.012, .09]], [1.40, 3.41, DESK + .36], MUSTARD, 24, [0, .35, 0]);
-[[.03, MUSTARD], [.024, SOFA], [.03, TERRA]].forEach(([h, c], i) => box([.16, .22, h], [1.60, 2.72, DESK + .035 + i * .029], c, 0, [0, 0, .1 * i]));
+[[.03, MUSTARD], [.024, SOFA], [.03, TERRA]].forEach(([h, c], i) => box([.16, .22, h], [1.25, 3.53, DESK + .035 + i * .029], c, 0, [0, 0, .1 * i]));
 box([.40, .42, .06], [.70, 3.1, .235], MUSTARD, .03); box([.05, .40, .34], [.455, 3.1, .47], MUSTARD, .025, [0, -.12, 0]);
 for (const a of [-1, 1]) for (const b of [-1, 1]) rod([.70 + a * .15, 3.1 + b * .16, .22], [.70 + a * .19, 3.1 + b * .2, .01], .014, OAK);
 for (const [y, z, w, h, c] of [[3.25, 1.55, .5, .62, TERRA], [2.62, 1.68, .36, .36, SOFA], [2.62, 1.27, .36, .28, MUSTARD]]) {
@@ -284,16 +285,17 @@ if (L.shadow) {
 
 // ------------------------------------------------ what Muse does
 const SPOTS = {
-  work: { seat: [.73, 3.1, .17], face: PI / 2, way: [.86, 2.33], words: "仕事をしています", eye: [3.35, 1.4, 1.15], to: [1.15, 2.96, .6] },
-  read: { seat: [.55, 1.3, .20], face: PI / 2, way: [1.08, 1.3], words: "本を読んでいます", eye: [3.1, .35, 1], to: [.7, 1.34, .6] },
-  tea: { seat: [.55, 1.3, .20], face: PI / 2, way: [1.08, 1.3], words: "お茶を飲んでいます", eye: [3.05, 2.45, 1], to: [.7, 1.24, .6] },
-  doze: { seat: [.55, 1.3, .20], face: PI / 2, way: [1.08, 1.3], words: "ソファーでうとうとしています", eye: [3.05, .7, 1.05], to: [.7, 1.3, .56] },
+  work: { seat: [.73, 3.1, .17], face: PI / 2, way: [.86, 2.33], words: "仕事をしています", eye: [4.1, 1.9, 1.5], to: [1.4, 2.85, .46] },
+  read: { seat: [.55, 1.48, .20], face: PI / 2, way: [1.08, 1.48], words: "本を読んでいます", eye: [3.25, .5, 1.05], to: [.7, 1.27, .54] },
+  tea: { seat: [.55, 1.48, .20], face: PI / 2, way: [1.08, 1.48], words: "お茶を飲んでいます", eye: [3.2, 2.2, 1.05], to: [.7, 1.22, .54] },
+  doze: { seat: [.55, 1.48, .20], face: PI / 2, way: [1.08, 1.48], words: "ソファーでうとうとしています", eye: [3.25, .85, 1.05], to: [.7, 1.24, .53] },
   music: { seat: [2.33, 2.98, .012], face: .24, first: PI, stand: true, words: "ノリノリで音楽を聴いています", eye: [3.55, .05, 1.35], to: [2.52, 3.25, .58] },
   stretch: { seat: [4.05, 1.25, .024], face: -.12, stand: true, words: "ストレッチをしています", eye: [3.45, -1.6, .95], to: [4.0, 1.25, .5] },
+  play: { seat: [2.95, 1.8, .012], face: .95, stand: true, words: "カニロボと遊んでいます", eye: [2.75, -1.25, 1.15], to: [3.15, 1.75, .3] },
   floor: { seat: [2.6, 1.4, .012], face: 0, stand: true, words: "こっちを見ています", eye: [3, -2, 1.2], to: [2.6, 1.4, .5] },
-  sleep: { seat: [4.32, 3.4, BED + .22], face: 0, way: [4.1, 2.45], lie: true, words: "寝ています", eye: [4.35, 1.3, 1.45], to: [4.75, 3.36, .55] },
+  sleep: { seat: [4.32, 3.4, BED + .22], face: 0, way: [4.1, 2.45], lie: true, words: "寝ています", eye: [4.2, .1, 1.8], to: [4.58, 3.16, .2] },
 };
-const ORDER = night ? ["read", "music", "tea", "stretch", "doze", "sleep"] : ["work", "stretch", "music", "read", "doze", "tea", "sleep"];
+const ORDER = night ? ["read", "play", "music", "tea", "stretch", "doze", "sleep"] : ["work", "play", "stretch", "music", "read", "doze", "tea", "sleep"];
 const LIE = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeRotationX(58 * PI / 180).multiply(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(-PI / 2, 0, -PI / 2, "ZYX"))));
 let spot = q.get("at") ?? ORDER[0], turnNo = ORDER.indexOf(spot), mode = "do", since = 0, path = [], heading = SPOTS[spot].face, jump = null, wave = -9, t = 0, stay = num("stay", 14);
 const pos = V(...SPOTS[spot].seat), quat = new THREE.Quaternion(), upright = (a) => new THREE.Quaternion().setFromAxisAngle(Z, a);
@@ -349,7 +351,7 @@ let noteAt = 0, told = "", pace = 0, turning = 0, turnGoal = 0;
 function act(dt) {
   turnGoal = 0;
   const S = SPOTS[spot];
-  if (home) { if (mode === "do" && spot !== home && t - since > 90 && t - poked > 30) goTo(home); } else if (mode === "do" && t - since > (spot === "stretch" ? max(stay, 17) : stay) && t - poked > 5) next();
+  if (home) { if (mode === "do" && spot !== home && t - since > 90 && t - poked > 30) goTo(home); } else if (mode === "do" && t - since > (spot === "stretch" ? max(stay, 17) : spot === "play" ? max(stay, PLAY + 3) : stay) && t - poked > 5) next();
   if (mode === "jump") { // on or off a seat: bend forwards, move, let go
     const u = min(1, (t - jump.at) / jump.time), e = jump.seat ? step(.22, .74, u) : step(.16, 1, u); pos.lerpVectors(jump.from, jump.to, e); pos.z += (jump.seat ? .05 : .16) * sin(PI * e); settled = jump.sit ? e : 1 - e;
     const goal = jump.sit ? (S.lie ? LIE : upright(S.face)) : upright(heading = jump.seat ? jump.face : path.length ? Math.atan2(path[0].x - jump.to.x, -(path[0].y - jump.to.y)) : S.face); quat.slerpQuaternions(jump.q, goal, e);
@@ -401,6 +403,20 @@ function act(dt) {
     lh = lh.map((v, k) => v + ([.60, -.02, .55][k] - v) * twist + ([.17, -.42 - .04 * reach, .40 - .1 * reach][k] - v) * down); rh = rh.map((v, k) => v + ([-.60, -.02, .55][k] - v) * twist + ([-.17, -.42 - .04 * reach, .40 - .1 * reach][k] - v) * down);
     bz = 17 * side * b; by = 32 * twist * sin((u - 5) * 1.57); bx = 34 * reach; nod = 2 + 8 * reach; lean = 7 * side * b; yaw = 0; if (reach > .6 || up > .9) blinkNow = .14; muse.position.z += .03 * down;
   }
+  if (doing && spot === "play") { // waves, bends down to pat the crab, two high fives, turns with it as it runs round, dances
+    const P = crab.game(t), greet = P < 0 ? .6 * pulse(T % 5, .4, 3.4, .4) : pulse(P, .1, 3, .4), pat = pulse(P, 3, 8.2, .7), five = max(pulse(P, 9, 10, .22), pulse(P, 10.5, 11.5, .22)), run = pulse(P, RUN[0], RUN[1], .5), end = pulse(P, RUN[1] + .3, PLAY, .5), b = sin(t * 5.8), hop = abs(cos(t * 5.8)), to = (h, p, k) => h.map((v, i) => v + (p[i] - v) * k);
+    const round = P < 0 ? 0 : 2 * PI * step(RUN[0] + .25, RUN[1] + .25, P); quat.copy(upright(S.face + round)); muse.quaternion.copy(quat); heading = S.face;
+    nod = 17 + 6 * pat; lh = to(lh, [.45 + .06 * w(2), -.14, .80], greet); lean += 7 * greet; bx = 37 * pat + 9 * five;
+    if (pat) { // the palm lies on the crab's back, wherever that is; the other hand rests on the knee
+      const palm = body.worldToLocal(crab.back(.015 + .035 * w(1.1), .02 * w(.55)).add(V(0, 0, .094 + .010 * w(2.2) + .30 * (1 - step(3.5, 4.7, P) * (1 - step(7.3, 8, P)))))); lh = to(lh, [palm.x, palm.y, palm.z + .1], pat); rh = to(rh, [-.25, -.17, .30], pat);
+    } lh = to(lh, [.17, -.415, .535], five);
+    lh = to(lh, [.36, -.30, .58 + .06 * w(3)], run); rh = to(rh, [-.36, -.30, .58 - .06 * w(3)], run); muse.position.z += .03 * run * abs(w(1.7)) + .05 * hop * end;
+    by += 12 * b * end; bz += 9 * b * end; lh = to(lh, [.38, -.08, .84 + .05 * b], end); rh = to(rh, [-.38, -.08, .84 - .05 * b], end); lean += 11 * sin(t * 5.8 - .7) * end; if (end > .5 || (pat > .5 && t % 3 < 1.6)) blinkNow = .13;
+    if ((pat > .8 || five > .8) && t > noteAt) { noteAt = t + 2.4; hearts(crab.top()); } if (end > .9 && t > noteAt) { noteAt = t + .6; drift(notes, muse.localToWorld(V((random() - .5) * 1.2, 0, .9))); }
+  }
+  // the crab waves: Muse looks at it
+  const hello = crab.hello * (doing && spot !== "sleep" && spot !== "play" && spot !== "doze" && spot !== "music" ? 1 : 0) * (t - poked > 3 ? 1 : 0);
+  if (hello) { const c = muse.worldToLocal(V(...crab.at, .3)), side = max(-52, min(52, Math.atan2(c.x, -c.y) * 180 / PI)); yaw += (side - yaw) * hello * .85; nod += (15 - nod) * hello * .6; }
   // somebody touches or looks
   const seen = max(0, 1 - max(0, t - poked - 2.5) / .8) * (t - poked < 0 ? 0 : 1), carrying = doing && (spot === "read" || spot === "tea"), p = t - poked;
   if (seen && spot !== "sleep") {
@@ -433,14 +449,18 @@ el0.addEventListener("pointercancel", () => { press = null; });
 const HOT = [["work", [.4, 2.45, 0], [1.8, 3.75, .95]], ["sofa", [0, .4, 0], [.85, 2.2, .65]], ["music", [1.95, 3.5, 0], [3.3, 4, .95]], ["sleep", [3.7, 2.8, 0], [5.6, 3.9, .7]], ["stretch", [3.15, .88, 0], [4.95, 1.62, .06]], ["sofa", [1.28, 1.0, 0], [1.96, 1.7, .4]], ["lamp", [.15, .05, 0], [.5, .4, 1.4]]].map(([n, a, b]) => [n, new THREE.Box3(V(...a), V(...b))]);
 const PARTS = [["pat", new THREE.Box3(V(-.31, -.3, .58), V(.31, .28, 1.05))], ["tickle", new THREE.Box3(V(-.36, -.34, -.02), V(.36, .3, .58))]], ray = new THREE.Raycaster(), hit = V(0, 0, 0);
 const SAY = { pat: ["えへへ", "うれしいなあ", "もっとなでて"], tickle: ["くすぐったい！", "きゃはは", "おなかはだめ〜"], jump: ["わーい！", "ぴょん！"], doze: ["はっ！ ねてないよ", "うとうと…", "いいきもち…"], sleep: ["むにゃむにゃ…", "あと5分…", "すう…すう…"], wave: ["やっほー", "なあに？", "いっしょにいてくれるの？"] };
-let said = 0, streak = 0;
+let said = 0, streak = 0, crabs = 0, crabbed = -99;
 function touch(e) {
   const b = el0.getBoundingClientRect(); look = [(e.clientX - b.left) / b.width * 2 - 1, (e.clientY - b.top) / b.height * 2 - 1]; ray.setFromCamera(new THREE.Vector2(look[0], -look[1]), camera);
   let near = 1e9, what = null; const own = ray.ray.clone().applyMatrix4(muse.matrixWorld.clone().invert());
   for (const [n, x] of PARTS) if (own.intersectBox(x, hit) && hit.distanceTo(own.origin) < near) { near = hit.distanceTo(own.origin); what = n; }
-  if (what) {
+  if (what && near < crab.touched(ray.ray)) {
     streak = t - poked < 3 ? streak + 1 : 1; poked = t; kind = (spot === "sleep" || spot === "doze") && mode === "do" ? spot : streak % 4 === 0 && SPOTS[spot].stand ? "jump" : what === "tickle" && streak === 1 && mode !== "do" ? "wave" : what; if (kind === "wave") wave = t; bump(kind === "tickle" ? 1.3 : .7); if (kind === "doze") since = t - 7;
     say(SAY[kind][said++ % SAY[kind].length]); if (kind === "pat" || kind === "jump") hearts(); return;
+  }
+  if (crab.touched(ray.ray) < near) { // it does not speak; touched often enough, it gets Muse to play
+    crabs = t - crabbed < 6 ? crabs + 1 : 1; crabbed = t; crab.tap(t); hearts(crab.top()); poked = t - 3; kind = "";
+    if (crabs >= 4 && spot !== "play") { crabs = 0; say("あそぼう！"); goTo("play"); } return;
   }
   for (const [n, x] of HOT) if (ray.ray.intersectBox(x, hit) && hit.distanceTo(camera.position) < near) { near = hit.distanceTo(camera.position); what = n; }
   const ground = V(0, 0, 0); if (!ray.ray.intersectPlane(new THREE.Plane(Z, -.012), ground)) ground.x = -9;
@@ -451,7 +471,7 @@ function touch(e) {
 const ring = new THREE.Mesh(new THREE.RingGeometry(.09, .12, 32), new THREE.MeshBasicMaterial({ color: "#fff", transparent: true, depthWrite: false })); let ringAt = -9; scene.add(ring);
 const heart = canvas(64, 64, (x) => { x.fillStyle = "#EE6F78"; x.beginPath(); x.moveTo(32, 56); x.bezierCurveTo(-8, 28, 10, 2, 32, 20); x.bezierCurveTo(54, 2, 72, 28, 32, 56); x.fill(); }); heart.colorSpace = THREE.SRGBColorSpace;
 const pool = Array.from({ length: 6 }, () => { const o = new THREE.Sprite(new THREE.SpriteMaterial({ map: heart, transparent: true, depthWrite: false })); o.visible = false; o.at = -9; scene.add(o); return o; });
-const hearts = () => pool.forEach((o, k) => { o.at = t + k * .16; o.home = muse.localToWorld(V((random() - .5) * .6, -.1, .95)); });
+const hearts = (from) => pool.forEach((o, k) => { o.at = t + k * .16; o.home = from ? from.clone().add(V((random() - .5) * .3, 0, 0)) : muse.localToWorld(V((random() - .5) * .6, -.1, .95)); });
 const glyph = (text, color, n) => { const map = canvas(64, 64, (x) => { x.fillStyle = color; x.font = "bold 52px sans-serif"; x.textAlign = "center"; x.textBaseline = "middle"; x.fillText(text, 32, 34); }); map.colorSpace = THREE.SRGBColorSpace; return Array.from({ length: n }, () => { const o = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, depthWrite: false })); o.visible = false; o.at = -9; o.home = V(0, 0, 0); scene.add(o); return o; }); };
 const notes = glyph("♪", night ? "#FFD98A" : "#C7603F", 5), zeds = glyph("z", night ? "#DDE4FF" : "#5B6B9A", 3), drift = (p, from) => { const o = p.reduce((a, b) => (a.at < b.at ? a : b)); o.at = t; o.home.copy(from); };
 const bubble = document.getElementById("say"); let sayUntil = 0; const say = (x) => { bubble.textContent = x; sayUntil = t + 2.4; };
@@ -474,6 +494,11 @@ function film(dt) {
   const d = eye.clone().sub(aim).applyAxisAngle(Z, az + .04 * sin(t * .3)); d.z += el * d.length(); camera.position.copy(aim).add(d); camera.position.z = max(.15, camera.position.z); camera.fov = 29; camera.updateProjectionMatrix(); camera.lookAt(aim);
   for (const [w, behind] of [[leftWall, camera.position.x < -.02], [backWall, camera.position.y > D - .02]]) if (w.material.transparent !== behind) { w.material.transparent = behind; w.material.opacity = behind ? .16 : 1; w.material.depthWrite = !behind; w.renderOrder = behind ? 5 : 0; w.material.needsUpdate = true; if (w === backWall) pane.visible = !behind; }
 }
+// ------------------------------------------------ its pet
+const crab = makeCrab({ scene, night, shadow: !L.light, free, route, start: [2.4, 2.2], puff: (what, from) => drift(zeds, from) }), under = blob.clone(); under.scale.setScalar(.62); scene.add(under);
+function pet(dt) {
+  crab.update(t, dt, { spot, mode, T: t - since, pos, face: SPOTS[spot].face, goal: SPOTS[spot].seat, camera: camera.position }); under.position.set(...crab.at, crab.z + .02); under.visible = (!L.shadow || !!L.light) && crab.what !== "leap";
+}
 // ------------------------------------------------ buttons, clock, frames per second
 const go = (k, v) => { const u = new URLSearchParams(location.search); u.set(k, v); location.search = u; };
 const button = (name, on, f) => { const b = document.createElement("button"); b.textContent = name; b.ariaPressed = on; b.onclick = f; document.getElementById("bar").append(b); return b; };
@@ -489,7 +514,7 @@ renderer.setAnimationLoop((now) => {
     if (++drawn === 5) window.Echo.ready();
     if (now - checked > 15000) { if (checked) window.Echo.speed((drawn - from) * 1000 / (now - checked)); checked = now; from = drawn; }
   }
-  const real = last ? (now - last) / 1000 : .016, dt = min(.1, real); last = now; t += dt; act(dt); film(dt); fx(); renderer.render(scene, camera);
+  const real = last ? (now - last) / 1000 : .016, dt = min(.1, real); last = now; t += dt; act(dt); pet(dt); film(dt); fx(); renderer.render(scene, camera);
   n++; if (now - mark > 1000) { document.getElementById("fps").textContent = `${Math.round(n * 1000 / (now - mark))} コマ/秒`; n = 0; mark = now; }
   if (!began && now > 6000) began = now; if (began && !sent) gaps.push(real * 1000);
   if (measure && began && !sent && now - began > measure * 1000) {
@@ -497,4 +522,4 @@ renderer.setAnimationLoop((now) => {
     report({ level, scale, fps: +(gaps.length / measure).toFixed(1), slow5: Math.round(gaps[Math.floor(gaps.length * .95)]), tris: renderer.info.render.triangles, calls: renderer.info.render.calls, gpu: x && gl.getParameter(x.UNMASKED_RENDERER_WEBGL), glError: gl.getError() });
   }
 });
-window.room = { get at() { return [pos.x, pos.y]; }, get mode() { return mode; }, setHome, setWide(x) { wide = x ? 1 : 0; az = el = 0; }, skip(x) { for (let k = 0; k < x * 30; k++) { t += 1 / 30; act(1 / 30); film(1 / 30); } }, screen(x, y, z) { const c = V(x, y, z).project(camera), b = el0.getBoundingClientRect(); return [b.left + (c.x + 1) / 2 * b.width, b.top + (1 - c.y) / 2 * b.height]; }, part(z) { const v = muse.localToWorld(V(0, -.2, z)); return this.screen(v.x, v.y, v.z); }, next, goTo, touch, get spot() { return spot; }, };
+window.room = { get at() { return [pos.x, pos.y]; }, get mode() { return mode; }, setHome, setWide(x) { wide = x ? 1 : 0; az = el = 0; }, skip(x) { for (let k = 0; k < x * 30; k++) { t += 1 / 30; act(1 / 30); pet(1 / 30); film(1 / 30); } }, screen(x, y, z) { const c = V(x, y, z).project(camera), b = el0.getBoundingClientRect(); return [b.left + (c.x + 1) / 2 * b.width, b.top + (1 - c.y) / 2 * b.height]; }, part(z) { const v = muse.localToWorld(V(0, -.2, z)); return this.screen(v.x, v.y, v.z); }, next, goTo, touch, get spot() { return spot; }, crab, limbs: () => [0, 1].map((k) => [arms[k], fore[k]].map((b) => b.getWorldPosition(V(0, 0, 0))).concat([fore[k].localToWorld(V(0, 0, ARM / 2))])) };

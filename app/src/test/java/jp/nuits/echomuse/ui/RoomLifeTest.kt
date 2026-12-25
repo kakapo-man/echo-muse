@@ -28,7 +28,10 @@ class RoomLifeTest {
     @Test
     fun hasItsHours() {
         assertEquals(RoomScene.STRETCH, at(10, 40))
+        assertEquals(RoomScene.PLAY, at(12, 10))
         assertEquals(RoomScene.DOZE, at(13, 0))
+        assertEquals(RoomScene.PLAY, at(14, 40))
+        assertEquals(RoomScene.PLAY, at(19, 50))
         assertEquals(RoomScene.MUSIC, at(18, 30))
         assertEquals(RoomScene.DOZE, at(22, 59))
     }

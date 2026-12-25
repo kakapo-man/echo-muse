@@ -13,6 +13,7 @@ enum class RoomScene(val clip: String, val words: String, val spot: String = cli
     READ("read", "本を読んでいます"),
     MUSIC("music", "音楽を聴いています"),
     STRETCH("music", "音楽を聴いています", "stretch"), // there is no clip of it
+    PLAY("music", "音楽を聴いています", "play"), // with its pet, the crab robot; only in 3D
     TEA("tea", "お茶を飲んでいます"),
     DOZE("sleep", "寝ています", "doze"), // on the sofa; the clips only have the bed
     SLEEP("sleep", "寝ています"),
@@ -25,11 +26,11 @@ object RoomLife {
         val plan = when (now.hour) {
             7 -> listOf(RoomScene.STRETCH, RoomScene.TEA, RoomScene.READ)
             8 -> listOf(RoomScene.TEA, RoomScene.READ, RoomScene.ROOM)
-            in 9..11 -> listOf(RoomScene.WORK, RoomScene.ROOM, RoomScene.TEA, RoomScene.WORK, RoomScene.STRETCH, RoomScene.WORK)
-            12 -> listOf(RoomScene.TEA, RoomScene.MUSIC, RoomScene.READ)
+            in 9..11 -> listOf(RoomScene.WORK, RoomScene.ROOM, RoomScene.TEA, RoomScene.WORK, RoomScene.STRETCH, RoomScene.PLAY)
+            12 -> listOf(RoomScene.TEA, RoomScene.PLAY, RoomScene.READ)
             13 -> listOf(RoomScene.DOZE, RoomScene.SLEEP, RoomScene.TEA)
-            in 14..16 -> listOf(RoomScene.WORK, RoomScene.TEA, RoomScene.ROOM, RoomScene.WORK, RoomScene.STRETCH, RoomScene.WORK)
-            in 17..19 -> listOf(RoomScene.MUSIC, RoomScene.READ, RoomScene.TEA)
+            in 14..16 -> listOf(RoomScene.WORK, RoomScene.TEA, RoomScene.ROOM, RoomScene.WORK, RoomScene.PLAY, RoomScene.WORK)
+            in 17..19 -> listOf(RoomScene.MUSIC, RoomScene.PLAY, RoomScene.READ, RoomScene.MUSIC, RoomScene.TEA, RoomScene.PLAY)
             20 -> listOf(RoomScene.READ, RoomScene.TEA, RoomScene.MUSIC)
             21 -> listOf(RoomScene.STRETCH, RoomScene.TEA, RoomScene.READ)
             22 -> listOf(RoomScene.READ, RoomScene.TEA, RoomScene.DOZE)
