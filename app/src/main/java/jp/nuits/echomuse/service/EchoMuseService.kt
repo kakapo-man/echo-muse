@@ -197,6 +197,8 @@ data class EchoMuseUiState(
     val unreadMessages: Int = 0,
     /** Name of an idle act of Muse to show now, from adb. */
     val previewAct: String? = null,
+    /** A clip of Muse's room to show now, from adb. */
+    val previewRoom: String? = null,
     val voiceNote: VoiceNoteState = VoiceNoteState.NONE,
     val approvalPending: Boolean = false,
     /** Null while Muse is not working. */
@@ -1707,6 +1709,10 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
     }
 
     fun applyUiPreview(mode: String) {
+        if (mode.startsWith("room-")) { // room-read, room-tea-night
+            _state.update { it.copy(previewRoom = mode.removePrefix("room-")) }
+            return
+        }
         when (mode) {
             "standby" -> {
                 hangupCall("ui_preview")
@@ -1754,6 +1760,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                         errorSeverity = ErrorSeverity.NONE,
                         errorMessage = "",
                         previewAct = null,
+                        previewRoom = null,
                     )
                 }
                 refreshStateFromDisk()

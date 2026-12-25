@@ -53,6 +53,7 @@ import android.view.View
 import android.view.ViewOutlineProvider
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import kotlin.math.roundToInt
 import kotlin.random.Random
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -277,6 +278,7 @@ class MainActivity : Activity() {
     private lateinit var cardPanel: LinearLayout
     private lateinit var weatherView: WeatherView
     private lateinit var calmView: View
+    private lateinit var roomView: RoomView
     private var cardClock: TextView? = null
     private var cardCountdown: TextView? = null
     private lateinit var wallpaper: WallpaperFader
@@ -432,7 +434,7 @@ class MainActivity : Activity() {
             while (isActive) {
                 updateClockText()
                 if (updateNight(EchoMuseRuntime.state.value)) renderState(EchoMuseRuntime.state.value)
-                walk.tick(!dark && standbyContainer.isShown && hasWindowFocus() && settingsOverlay.visibility != View.VISIBLE,
+                walk.tick(!dark && !roomView.isOpen && standbyContainer.isShown && hasWindowFocus() && settingsOverlay.visibility != View.VISIBLE,
                     EchoMuseRuntime.state.value.nightDimEnabled)
                 updateCalm(EchoMuseRuntime.state.value)
                 closeBriefCard(EchoMuseRuntime.state.value)
@@ -440,7 +442,7 @@ class MainActivity : Activity() {
                 if (resumed && standbyContainer.isShown) {
                     wallpaper.update(EchoMuseRuntime.state.value.wallpapers, System.currentTimeMillis() / 3_600_000L)
                 }
-                if (resumed && standbyContainer.isShown && SystemClock.uptimeMillis() >= minOf(nextStretch, idleActUntil)) {
+                if (resumed && !roomView.isOpen && standbyContainer.isShown && SystemClock.uptimeMillis() >= minOf(nextStretch, idleActUntil)) {
                     renderState(EchoMuseRuntime.state.value)
                 }
                 // On the second, so that none is skipped.
@@ -512,7 +514,10 @@ class MainActivity : Activity() {
         }
     }
 
+    private var playingSong: NowPlaying? = null
+
     private fun renderNowPlaying(now: NowPlaying?) {
+        playingSong = now
         nowPlayingPanel.visibility = if (now == null) View.GONE else View.VISIBLE
         spreadColumn()
         if (now == null) {
@@ -836,6 +841,7 @@ class MainActivity : Activity() {
         nowPlaying.stop()
         walk.stop()
         releaseClip()
+        roomView.close()
     }
 
     override fun onDestroy() {
@@ -968,6 +974,11 @@ class MainActivity : Activity() {
             isClickable = false
         }
         rootFrame.addView(calmView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        roomView = RoomView(this) {
+            roomFailed = true
+            updateCalm(EchoMuseRuntime.state.value)
+        }
+        rootFrame.addView(roomView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         // Above everything, so that nothing shines at night.
         nightView = label("", 190).apply {
             typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
@@ -1019,7 +1030,9 @@ class MainActivity : Activity() {
         lastUse = SystemClock.uptimeMillis()
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             // The touch that lights the screen must not press a button that could not be seen.
-            wakingTouch = dark
+            wakingTouch = dark || roomView.isOpen
+            previewedScene = null
+            roomFailed = false
             if (updateNight(EchoMuseRuntime.state.value)) renderState(EchoMuseRuntime.state.value)
             updateCalm(EchoMuseRuntime.state.value)
         }
@@ -1567,15 +1580,61 @@ class MainActivity : Activity() {
     }
 
     private var calm = false
+    private var roomFailed = false
+    private var previewedRoom: String? = null
+    private var previewedScene: RoomScene? = null
 
-    /** A veil instead of the backlight, so that it is darker than whatever brightness the user has set. */
+    /**
+     * After a minute without use Muse's room covers the screen. When something is wrong, which the room would hide,
+     * the ordinary screen stays and only dims: by a veil, so that it is darker than whatever brightness is set.
+     */
     private fun updateCalm(st: EchoMuseUiState) {
+        val now = SystemClock.uptimeMillis()
+        if (st.previewRoom != previewedRoom) {
+            previewedRoom = st.previewRoom
+            previewedScene = RoomScene.values().firstOrNull { it.clip == st.previewRoom?.removeSuffix("-night") }
+            if (previewedScene != null) lastUse = now - CALM_IDLE_MS
+        }
+        val busy = st.activity != null || st.workingHere || st.voiceNote != VoiceNoteState.NONE
         val want = st.effectiveStage == ScreenStage.STANDBY && !dark && !st.nightDimEnabled &&
             st.card == null && st.image == null && settingsOverlay.visibility != View.VISIBLE &&
-            SystemClock.uptimeMillis() - lastUse >= CALM_IDLE_MS
-        if (want == calm) return
-        calm = want
-        calmView.animate().alpha(if (want) CALM_ALPHA else 0f).setDuration(if (want) 1500 else 200).start()
+            now - lastUse >= CALM_IDLE_MS
+        val room = want && !busy && resumed && !roomFailed && st.linkConnected && st.errorSeverity == ErrorSeverity.NONE
+        val wasOpen = roomView.isOpen
+        if (room) showRoom(st) else roomView.close()
+        if (roomView.isOpen != wasOpen) {
+            // The room and Muse's portrait share the hardware decoder.
+            if (roomView.isOpen) { walk.stop(); endIdleAct(); releaseClip() }
+            else if (resumed) roomView.post { if (resumed) renderState(EchoMuseRuntime.state.value) }
+        }
+        val veil = want && !roomView.isOpen
+        if (veil == calm) return
+        calm = veil
+        calmView.animate().alpha(if (veil) CALM_ALPHA else 0f).setDuration(if (veil) 1500 else 200).start()
+    }
+
+    private fun showRoom(st: EchoMuseUiState) {
+        val now = LocalDateTime.now()
+        val forecast = st.weather?.forecast
+        val today = forecast?.day(now.toLocalDate())
+        val lamps = RoomLife.lampsLit(now.toLocalTime(), today?.sunrise, today?.sunset)
+        val song = playingSong?.takeIf { it.playing }
+        val scene = previewedScene ?: RoomLife.sceneAt(now, song != null, lamps)
+        // Before the clip: a failure calls back at once.
+        roomView.update(
+            time = TIME_FMT.format(now),
+            day = DATE_FMT.format(now),
+            temperature = forecast?.temperatureAt(now)?.roundToInt(),
+            code = forecast?.codeAt(now),
+            dark = lamps,
+            words = st.pinnedNotice.ifEmpty { if (song != null) "♪ ${song.title}　${song.artist}" else scene.words },
+            notice = when {
+                st.approvalPending -> "Muse が確認を待っています"
+                st.unreadMessages > 0 -> "新着 ${st.unreadMessages}件"
+                else -> ""
+            },
+        )
+        roomView.show(scene, if (previewedScene != null) st.previewRoom!!.endsWith("-night") else lamps)
     }
 
     private fun closeBriefCard(st: EchoMuseUiState) {
@@ -1790,7 +1849,7 @@ class MainActivity : Activity() {
             } else {
                 standbyAvatarImage.visibility = View.GONE
             }
-            showClip(standbyAvatarVideo, standbyClip(st), st.avatarAssets)
+            if (!roomView.isOpen) showClip(standbyAvatarVideo, standbyClip(st), st.avatarAssets)
             standbyPrimaryCard.setOnClickListener {
                 EchoMuseRuntime.startVoiceCall()
             }
