@@ -108,8 +108,8 @@ export function makeCrab({ scene, night, shadow, free, route, puff, start }) {
     const play = c.spot === "play", key = c.spot + (play || c.spot === "floor" ? c.goal.map((x) => x.toFixed(2)) : "");
     if (key !== seen) { seen = key; seenAt = t; playAt = -1; errand = null; apart = random() < .5; }
     let place = play || c.spot === "floor" ? { at: beside(c), what: "watch" } : PLACES[c.spot];
-    // It has a mind of its own: all the time while Muse works and in half of the other scenes, now and then in the rest.
-    const own = c.mode !== "do" ? undefined : apart && !play && c.spot !== "floor" ? 0 : ALONE[c.spot];
+    // It has a mind of its own: all the time while Muse works and in half of the other scenes, now and then in the rest. When Muse goes to bed, it sleeps too.
+    const own = c.mode !== "do" ? undefined : apart && !play && c.spot !== "floor" && c.spot !== "sleep" ? 0 : ALONE[c.spot];
     if (own === undefined || t - seenAt < own) errand = null;
     else if (!errand || t > errand.until) {
       if (errand && own && ++errands % 2 === 0) { seenAt = t; errand = null; } // back to Muse
