@@ -332,6 +332,7 @@ class MainActivity : Activity() {
     private lateinit var dateTextView: TextView
     private lateinit var pinnedNoticeView: TextView
     private lateinit var standbyNightBtn: TextView
+    private lateinit var roomBtn: TextView
     private lateinit var standbyPrimaryCard: FrameLayout
     private lateinit var standbyAvatarImage: ImageView
     private lateinit var standbyAvatarVideo: TextureView
@@ -980,6 +981,7 @@ class MainActivity : Activity() {
         }, onLeave = {
             lastUse = SystemClock.uptimeMillis()
             previewedScene = null
+            roomAsked = false
             updateCalm(EchoMuseRuntime.state.value)
         })
         rootFrame.addView(roomView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -1041,6 +1043,7 @@ class MainActivity : Activity() {
             wakingTouch = dark || roomView.isOpen
             previewedScene = null
             roomFailed = false
+            roomAsked = false
             if (updateNight(EchoMuseRuntime.state.value)) renderState(EchoMuseRuntime.state.value)
             updateCalm(EchoMuseRuntime.state.value)
         }
@@ -1088,7 +1091,9 @@ class MainActivity : Activity() {
             addView(almanacView)
             addView(micState)
         }
-        panel.place(brand, 14, 8, 414, 54)
+        panel.place(brand, 14, 8, 352, 54)
+        roomBtn = roundButton(R.drawable.ic_house, "Muse の部屋") { openRoom() }
+        panel.place(roomBtn, 370, 8, 54, 54)
         standbyNightBtn = roundButton(R.drawable.ic_moon, "夜間モード") {
             val st = EchoMuseRuntime.state.value
             // At night the button turns the light out now instead of in a minute.
@@ -1204,7 +1209,7 @@ class MainActivity : Activity() {
             visibility = View.GONE
         }
         portrait.place(messageBadge, 304, 238, 28, 24)
-        walk = StandbyMotion(panel, lake, shade, portrait, clock, listOf(gear, standbyNightBtn, brand))
+        walk = StandbyMotion(panel, lake, shade, portrait, clock, listOf(gear, standbyNightBtn, roomBtn, brand))
     }
 
     private fun buildCallLayout() = FrameLayout(this).apply {
@@ -1591,6 +1596,8 @@ class MainActivity : Activity() {
     private var roomFailed = false
     /** When somebody last touched Muse in its room, which does not leave the room. */
     private var roomUse = 0L
+    /** Opened with the button: it stays while Muse works or is offline, until somebody leaves or something covers it. */
+    private var roomAsked = false
     private var previewedRoom: String? = null
     private var previewedScene: RoomScene? = null
 
@@ -1606,12 +1613,15 @@ class MainActivity : Activity() {
             if (previewedScene != null) lastUse = now - CALM_IDLE_MS
         }
         val busy = st.activity != null || st.workingHere || st.voiceNote != VoiceNoteState.NONE
-        val want = st.effectiveStage == ScreenStage.STANDBY && !dark && !st.nightDimEnabled &&
+        val want = st.effectiveStage == ScreenStage.STANDBY && !dark && (roomAsked || !st.nightDimEnabled) &&
             st.card == null && st.image == null && settingsOverlay.visibility != View.VISIBLE &&
-            now - lastUse >= CALM_IDLE_MS
-        val room = want && !busy && resumed && !roomFailed && st.linkConnected && st.errorSeverity == ErrorSeverity.NONE
+            (roomAsked || now - lastUse >= CALM_IDLE_MS)
+        val well = !busy && st.linkConnected && st.errorSeverity == ErrorSeverity.NONE
+        val room = want && resumed && !roomFailed && (roomAsked || well)
         val wasOpen = roomView.isOpen
         if (room) showRoom(st) else roomView.close()
+        if (wasOpen && !roomView.isOpen) roomAsked = false
+        showRoomButton(waiting = roomView.isOpen && !roomView.isLive)
         if (roomView.isOpen != wasOpen) {
             // The room and Muse's portrait share the hardware decoder.
             if (roomView.isOpen) { walk.stop(); endIdleAct(); releaseClip() }
@@ -1621,6 +1631,20 @@ class MainActivity : Activity() {
         if (veil == calm) return
         calm = veil
         calmView.animate().alpha(if (veil) CALM_ALPHA else 0f).setDuration(if (veil) 1500 else 200).start()
+    }
+
+    private fun openRoom() {
+        if (EchoMuseRuntime.state.value.nightDimEnabled) EchoMuseRuntime.toggleNightDim()
+        roomAsked = true
+        updateCalm(EchoMuseRuntime.state.value)
+    }
+
+    /** The room takes some seconds; until then the ordinary screen stays. */
+    private fun showRoomButton(waiting: Boolean) {
+        if (roomBtn.tag == waiting) return
+        roomBtn.tag = waiting
+        roomBtn.icon(R.drawable.ic_house, 26, if (waiting) mint else Color.WHITE)
+        roomBtn.contentDescription = if (waiting) "部屋を準備中" else "Muse の部屋"
     }
 
     private fun showRoom(st: EchoMuseUiState) {
@@ -1640,6 +1664,7 @@ class MainActivity : Activity() {
             own = st.pinnedNotice.isEmpty() && song == null,
             words = st.pinnedNotice.ifEmpty { if (song != null) "♪ ${song.title}　${song.artist}" else scene.words },
             notice = when {
+                !st.linkConnected -> "Muse につながっていません"
                 st.approvalPending -> "Muse が確認を待っています"
                 st.unreadMessages > 0 -> "新着 ${st.unreadMessages}件"
                 else -> ""
@@ -1840,6 +1865,7 @@ class MainActivity : Activity() {
         if (micState.tag != muted) {
             micState.tag = muted
             micState.visibility = if (muted) View.VISIBLE else View.GONE
+            almanacView.visibility = if (muted) View.GONE else View.VISIBLE // there is room for one of them
         }
         if (standbyNightBtn.tag != st.nightDimEnabled) {
             standbyNightBtn.tag = st.nightDimEnabled
