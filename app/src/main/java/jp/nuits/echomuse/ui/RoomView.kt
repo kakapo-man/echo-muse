@@ -7,6 +7,7 @@ import android.graphics.SurfaceTexture
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaPlayer
+import android.os.SystemClock
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
@@ -20,9 +21,10 @@ import android.widget.TextView
 
 /**
  * Muse's room over the whole screen, while nobody uses the Echo. The clips are rendered beforehand (scripts/room):
- * this device cannot draw such a room itself. [onFailure]: the clip does not play, show the ordinary screen.
+ * they stand in when the room that Muse walks about in ([RoomLive]) does not work.
+ * [onFailure]: the clip does not play either, show the ordinary screen. [onLeave]: somebody wants the ordinary screen.
  */
-internal class RoomView(context: Context, private val onFailure: () -> Unit) : FrameLayout(context) {
+internal class RoomView(context: Context, private val onFailure: () -> Unit, onLeave: () -> Unit) : FrameLayout(context) {
     private val video = TextureView(context)
     private val lastPicture = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_XY }
     private val clock = words(100).apply {
@@ -48,7 +50,20 @@ internal class RoomView(context: Context, private val onFailure: () -> Unit) : F
     private var clip = 0
     private var moving = false
 
-    val isOpen get() = clip != 0
+    private var live: RoomLive? = null
+    private var liveReady = false
+    private var liveWords: String? = null
+    private var liveAgainAt = 0L
+    private val leave: TextView = button("戻る") { onLeave() }
+    private val view: TextView = button("部屋全体") {
+        live?.changeView()
+        showViewName()
+    }
+
+    val isOpen get() = clip != 0 || live != null
+
+    /** Muse can be touched. Otherwise the first touch brings the ordinary screen back. */
+    val isLive get() = live != null && liveReady
 
     init {
         visibility = GONE
@@ -61,8 +76,11 @@ internal class RoomView(context: Context, private val onFailure: () -> Unit) : F
         place(clock, 30, 366, 290, 104)
         place(sky, 326, 382, 40, 40)
         place(date, 374, 384, 560, 36)
-        place(doing, 330, 424, 604, 36)
+        place(doing, 330, 424, 440, 36)
         addView(news, LayoutParams(LayoutParams.WRAP_CONTENT, 44, Gravity.TOP or Gravity.END).apply { setMargins(0, 18, 18, 0) })
+        addView(leave, LayoutParams(148, 68, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, 18, 18) })
+        addView(view, LayoutParams(148, 68, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, 18, 98) })
+        isClickable = true // nothing behind the room is touched
         video.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) = play()
             override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
@@ -74,13 +92,65 @@ internal class RoomView(context: Context, private val onFailure: () -> Unit) : F
         }
     }
 
-    fun show(scene: RoomScene, lampsLit: Boolean) {
+    fun show(scene: RoomScene, lampsLit: Boolean, clipOnly: Boolean = false) {
+        if (!clipOnly && SystemClock.elapsedRealtime() >= liveAgainAt) showLive(scene, lampsLit)
+        else {
+            closeLive()
+            showClip(scene, lampsLit)
+        }
+    }
+
+    private fun showLive(scene: RoomScene, lampsLit: Boolean) {
+        val room = live ?: RoomLive(context).also {
+            if (clip != 0) close()
+            live = it
+            addView(it, 2, LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            animate().cancel()
+            alpha = 0f // the ordinary screen stays until the room is there
+            visibility = VISIBLE
+            it.onReady = {
+                if (it === live && !liveReady) {
+                    Log.i("EchoMuse", "room live")
+                    liveReady = true
+                    leave.visibility = VISIBLE
+                    view.visibility = VISIBLE
+                    animate().alpha(1f).setDuration(900L).start()
+                }
+            }
+            it.onWords = { words -> if (it === live) liveWords = words }
+            it.onBroken = { why ->
+                if (it === live) {
+                    Log.w("EchoMuse", "room live failed: $why")
+                    liveAgainAt = SystemClock.elapsedRealtime() + 3_600_000L
+                    closeLive()
+                    if (clip == 0) visibility = GONE // the next second shows the clip
+                }
+            }
+        }
+        room.show(scene, lampsLit)
+        showViewName()
+    }
+
+    private fun showViewName() = view.show(if (live?.whole == true) "近くで見る" else "部屋全体")
+
+    private fun closeLive() {
+        val room = live ?: return
+        live = null
+        liveReady = false
+        liveWords = null
+        leave.visibility = GONE
+        view.visibility = GONE
+        removeView(room)
+        room.destroy()
+    }
+
+    private fun showClip(scene: RoomScene, lampsLit: Boolean) {
         val name = "room_${scene.clip}${if (lampsLit) "_night" else ""}"
         val next = resources.getIdentifier(name, "raw", context.packageName)
         if (next == clip) return
         if (next == 0) return onFailure()
         Log.i("EchoMuse", "room $name")
-        if (!isOpen) {
+        if (clip == 0) {
             animate().cancel()
             alpha = 0f // until the first picture is there
             visibility = VISIBLE
@@ -93,6 +163,7 @@ internal class RoomView(context: Context, private val onFailure: () -> Unit) : F
 
     fun close() {
         if (!isOpen) return
+        closeLive()
         clip = 0
         release()
         lastPicture.setImageBitmap(null)
@@ -100,10 +171,10 @@ internal class RoomView(context: Context, private val onFailure: () -> Unit) : F
         visibility = GONE
     }
 
-    fun update(time: String, day: String, temperature: Int?, code: Int?, dark: Boolean, words: String, notice: String) {
+    fun update(time: String, day: String, temperature: Int?, code: Int?, dark: Boolean, words: String, own: Boolean, notice: String) {
         clock.show(time)
         date.show(if (temperature == null) day else "$temperature°C　$day")
-        doing.show(words)
+        doing.show(liveWords.takeIf { own } ?: words)
         news.show(notice)
         news.visibility = if (notice.isEmpty()) GONE else VISIBLE
         val next = code?.let { it to dark }
@@ -161,6 +232,14 @@ internal class RoomView(context: Context, private val onFailure: () -> Unit) : F
         moving = false
         player?.release()
         player = null
+    }
+
+    private fun button(name: String, onClick: () -> Unit) = words(25).apply {
+        text = name
+        gravity = Gravity.CENTER
+        background = GradientDrawable().apply { cornerRadius = 34f; setColor(0xFF2B3A6B.toInt()) }
+        visibility = GONE
+        setOnClickListener { onClick() }
     }
 
     private fun words(size: Int) = TextView(context).apply {

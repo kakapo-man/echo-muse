@@ -22,7 +22,15 @@ class RoomLifeTest {
     @Test
     fun sleepsAllNight() {
         for (hour in listOf(23, 0, 3, 6)) for (minute in 0..59) assertEquals(RoomScene.SLEEP, at(hour, minute))
-        assertEquals(RoomScene.TEA, at(7, 0))
+        assertEquals(RoomScene.STRETCH, at(7, 0))
+    }
+
+    @Test
+    fun hasItsHours() {
+        assertEquals(RoomScene.STRETCH, at(10, 40))
+        assertEquals(RoomScene.DOZE, at(13, 0))
+        assertEquals(RoomScene.MUSIC, at(18, 30))
+        assertEquals(RoomScene.DOZE, at(22, 59))
     }
 
     @Test

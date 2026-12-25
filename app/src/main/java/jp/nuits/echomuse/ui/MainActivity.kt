@@ -974,10 +974,14 @@ class MainActivity : Activity() {
             isClickable = false
         }
         rootFrame.addView(calmView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        roomView = RoomView(this) {
+        roomView = RoomView(this, onFailure = {
             roomFailed = true
             updateCalm(EchoMuseRuntime.state.value)
-        }
+        }, onLeave = {
+            lastUse = SystemClock.uptimeMillis()
+            previewedScene = null
+            updateCalm(EchoMuseRuntime.state.value)
+        })
         rootFrame.addView(roomView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         // Above everything, so that nothing shines at night.
         nightView = label("", 190).apply {
@@ -1027,6 +1031,10 @@ class MainActivity : Activity() {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (roomView.isLive && !dark) {
+            roomUse = SystemClock.uptimeMillis()
+            return super.dispatchTouchEvent(event)
+        }
         lastUse = SystemClock.uptimeMillis()
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             // The touch that lights the screen must not press a button that could not be seen.
@@ -1562,7 +1570,7 @@ class MainActivity : Activity() {
             shown != lastShown
         lastShown = shown
         if (inUse) lastUse = now
-        val want = isNight(st) && now - lastUse >= NIGHT_IDLE_MS
+        val want = previewedScene == null && isNight(st) && now - maxOf(lastUse, roomUse) >= NIGHT_IDLE_MS
         if (want == dark) return false
         dark = want
         nightView.animate().cancel()
@@ -1581,6 +1589,8 @@ class MainActivity : Activity() {
 
     private var calm = false
     private var roomFailed = false
+    /** When somebody last touched Muse in its room, which does not leave the room. */
+    private var roomUse = 0L
     private var previewedRoom: String? = null
     private var previewedScene: RoomScene? = null
 
@@ -1592,7 +1602,7 @@ class MainActivity : Activity() {
         val now = SystemClock.uptimeMillis()
         if (st.previewRoom != previewedRoom) {
             previewedRoom = st.previewRoom
-            previewedScene = RoomScene.values().firstOrNull { it.clip == st.previewRoom?.removeSuffix("-night") }
+            previewedScene = RoomScene.values().firstOrNull { (if (it == RoomScene.ROOM) it.clip else it.spot) == st.previewRoom?.removeSuffix("-night")?.removeSuffix("-clip") }
             if (previewedScene != null) lastUse = now - CALM_IDLE_MS
         }
         val busy = st.activity != null || st.workingHere || st.voiceNote != VoiceNoteState.NONE
@@ -1627,6 +1637,7 @@ class MainActivity : Activity() {
             temperature = forecast?.temperatureAt(now)?.roundToInt(),
             code = forecast?.codeAt(now),
             dark = lamps,
+            own = st.pinnedNotice.isEmpty() && song == null,
             words = st.pinnedNotice.ifEmpty { if (song != null) "♪ ${song.title}　${song.artist}" else scene.words },
             notice = when {
                 st.approvalPending -> "Muse が確認を待っています"
@@ -1634,7 +1645,8 @@ class MainActivity : Activity() {
                 else -> ""
             },
         )
-        roomView.show(scene, if (previewedScene != null) st.previewRoom!!.endsWith("-night") else lamps)
+        val preview = st.previewRoom?.takeIf { previewedScene != null }
+        roomView.show(scene, preview?.endsWith("-night") ?: lamps, clipOnly = preview?.contains("-clip") == true)
     }
 
     private fun closeBriefCard(st: EchoMuseUiState) {

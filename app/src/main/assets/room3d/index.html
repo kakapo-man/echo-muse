@@ -1,0 +1,21 @@
+<!DOCTYPE html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Muse の部屋（Three.js）</title>
+<style>
+html,body{margin:0;height:100%;background:#1c2340;color:#fff;font-family:sans-serif;overflow:hidden}
+#stage{position:absolute;inset:0;display:grid;place-items:center}
+canvas{display:block;aspect-ratio:2;width:min(100vw,200vh);touch-action:none;cursor:grab}
+#clock{position:absolute;left:24px;bottom:14px;font-size:64px;font-weight:200;text-shadow:0 1px 8px #0008;pointer-events:none}
+#doing{font-size:20px;font-weight:400;margin-left:16px}
+#bar{position:absolute;top:10px;left:10px;display:flex;flex-wrap:wrap;gap:6px}
+button{border:0;border-radius:20px;padding:9px 15px;font-size:15px;background:#2b3a6b;color:#fff;cursor:pointer}
+button[aria-pressed=true]{background:#69d2ae;color:#10231d}
+#fps{position:absolute;top:14px;right:14px;font-size:16px;text-shadow:0 1px 5px #000}
+.bare #bar,.app #bar,.app #fps,.app #clock{display:none}
+#say{position:absolute;left:0;top:0;background:#fff;color:#3a2c22;border-radius:18px;padding:8px 16px;font-size:20px;white-space:nowrap;opacity:0;transition:opacity .2s;pointer-events:none;box-shadow:0 2px 10px #0003}
+#say:after{content:'';position:absolute;top:50%;margin-top:-8px;border:8px solid transparent}#say.right:after{left:-14px;border-right-color:#fff}#say.left:after{right:-14px;border-left-color:#fff}
+</style>
+<div id="stage"></div><div id="bar"></div><div id="say"></div><div id="fps"></div><div id="clock"><span id="time"></span><span id="doing"></span></div>
+<script type="importmap">{"imports":{"three":"./lib/three.module.js"}}</script>
+<script>addEventListener("error",e=>report({error:e.message}));addEventListener("unhandledrejection",e=>report({error:String(e.reason)}));
+function report(o){fetch("/result",{method:"POST",body:JSON.stringify({ua:navigator.userAgent.includes("Android")?"echo":"pc",q:location.search,...o})}).catch(()=>{})}</script>
+<script type="module" src="room.js"></script></html>
