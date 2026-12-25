@@ -41,6 +41,9 @@ object RoomLife {
         return if (lampsLit && (scene == RoomScene.WORK || scene == RoomScene.ROOM)) RoomScene.READ else scene
     }
 
+    /** Without the crab there is nobody to play with. */
+    fun alone(scene: RoomScene) = if (scene == RoomScene.PLAY) RoomScene.STRETCH else scene
+
     /** The lamps are lit from sunset to sunrise. */
     fun lampsLit(now: LocalTime, sunrise: LocalTime?, sunset: LocalTime?): Boolean =
         now < (sunrise ?: LocalTime.of(6, 0)) || now >= (sunset ?: LocalTime.of(17, 30))

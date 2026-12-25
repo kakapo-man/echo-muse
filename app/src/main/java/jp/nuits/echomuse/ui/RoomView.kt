@@ -92,15 +92,15 @@ internal class RoomView(context: Context, private val onFailure: () -> Unit, onL
         }
     }
 
-    fun show(scene: RoomScene, lampsLit: Boolean, clipOnly: Boolean = false) {
-        if (!clipOnly && SystemClock.elapsedRealtime() >= liveAgainAt) showLive(scene, lampsLit)
+    fun show(scene: RoomScene, lampsLit: Boolean, crab: Boolean, clipOnly: Boolean = false) {
+        if (!clipOnly && SystemClock.elapsedRealtime() >= liveAgainAt) showLive(scene, lampsLit, crab)
         else {
             closeLive()
             showClip(scene, lampsLit)
         }
     }
 
-    private fun showLive(scene: RoomScene, lampsLit: Boolean) {
+    private fun showLive(scene: RoomScene, lampsLit: Boolean, crab: Boolean) {
         val room = live ?: RoomLive(context).also {
             if (clip != 0) close()
             live = it
@@ -127,7 +127,7 @@ internal class RoomView(context: Context, private val onFailure: () -> Unit, onL
                 }
             }
         }
-        room.show(scene, lampsLit)
+        room.show(scene, lampsLit, crab)
         showViewName()
     }
 

@@ -214,6 +214,8 @@ data class EchoMuseUiState(
     val wallpapers: List<File> = emptyList(),
     val nightDimEnabled: Boolean = false,
     val nightHours: NightHours = NightHours(),
+    /** The crab robot lives in Muse's room. */
+    val roomCrab: Boolean = true,
     val videoCallEnabled: Boolean = false,
     val callVoice: CallVoice = CallVoice.ON,
     val avatarAssets: AvatarAssets = AvatarAssets(),
@@ -391,7 +393,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     val usual = NightHours()
                     NightHours(getBoolean(PREF_NIGHT, usual.enabled), getInt(PREF_NIGHT_START, usual.start), getInt(PREF_NIGHT_END, usual.end))
                 }
-                _state.update { it.copy(videoCallEnabled = videoCall, callVoice = voice, nightHours = night) }
+                _state.update { it.copy(videoCallEnabled = videoCall, callVoice = voice, nightHours = night, roomCrab = uiPrefs(ctx).getBoolean(PREF_ROOM_CRAB, true)) }
             }
         }
         refreshStateFromDisk()
@@ -457,6 +459,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
     private const val PREF_NIGHT = "night"
     private const val PREF_NIGHT_START = "night_start"
     private const val PREF_NIGHT_END = "night_end"
+    private const val PREF_ROOM_CRAB = "room_crab"
     private const val PREF_CHAT_READ_AT = "chat_read_at"
     private fun uiPrefs(ctx: Context) = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE)
 
@@ -1465,6 +1468,11 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             uiPrefs(it).edit().putBoolean(PREF_NIGHT, hours.enabled)
                 .putInt(PREF_NIGHT_START, hours.start).putInt(PREF_NIGHT_END, hours.end).apply()
         }
+    }
+
+    fun setRoomCrab(lives: Boolean) {
+        _state.update { it.copy(roomCrab = lives) }
+        appContext?.let { uiPrefs(it).edit().putBoolean(PREF_ROOM_CRAB, lives).apply() }
     }
 
     fun toggleNightDim() {

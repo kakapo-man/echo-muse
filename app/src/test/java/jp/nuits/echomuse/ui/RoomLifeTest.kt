@@ -54,4 +54,10 @@ class RoomLifeTest {
         assertFalse(RoomLife.lampsLit(LocalTime.NOON, null, null))
         assertTrue(RoomLife.lampsLit(LocalTime.of(22, 0), null, null))
     }
+
+    @Test
+    fun withoutTheCrabMuseStretchesInsteadOfPlaying() {
+        assertEquals(RoomScene.STRETCH, RoomLife.alone(RoomScene.PLAY))
+        RoomScene.values().filter { it != RoomScene.PLAY }.forEach { assertEquals(it, RoomLife.alone(it)) }
+    }
 }

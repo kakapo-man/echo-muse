@@ -381,6 +381,7 @@ class MainActivity : Activity() {
     private lateinit var pairStatus: TextView
     private lateinit var wakeSwitch: android.widget.Switch
     private lateinit var nightSwitch: android.widget.Switch
+    private lateinit var crabSwitch: android.widget.Switch
     private lateinit var nightTimes: List<TextView>
     private lateinit var modeButtons: List<TextView>
     private lateinit var sensitivityButtons: Map<WakeSensitivity, TextView>
@@ -1437,12 +1438,15 @@ class MainActivity : Activity() {
         nightSwitch = switch("夜は画面を暗くする") { EchoMuseRuntime.setNightHours(hours().copy(enabled = it)) }
         night.addView(nightSwitch, LinearLayout.LayoutParams(80, 58).apply { marginStart = 20 })
         wakeSwitch = switch("Hey Muse の音声待受") { EchoMuseRuntime.setWakeWordEnabled(it) }
-        row("「Hey Muse」で呼び出す", 206).addView(wakeSwitch, 80, 58)
-        val sensitivity = row("Hey Muse の感度", 268)
+        val sensitivity = row("「Hey Muse」で呼び出す", 206)
+        sensitivity.addView(label("感度", 19).apply { setTextColor(0xFFB4C1DF.toInt()) })
         sensitivityButtons = mapOf(WakeSensitivity.LOW to "低", WakeSensitivity.DEFAULT to "標準",
             WakeSensitivity.HIGH to "高").mapValues { (level, name) ->
             sensitivity.option(name) { EchoMuseRuntime.setWakeSensitivity(level) }
         }
+        sensitivity.addView(wakeSwitch, LinearLayout.LayoutParams(80, 58).apply { marginStart = 20 })
+        crabSwitch = switch("Muse の部屋にカニロボを出す") { EchoMuseRuntime.setRoomCrab(it) }
+        row("Muse の部屋にカニロボを出す", 268).addView(crabSwitch, 80, 58)
         val pairing = row("Bluetooth ペアリング", 330)
         pairStatus = label("", 17).apply { setTextColor(0xFFB4C1DF.toInt()) }
         pairing.addView(pairStatus)
@@ -1653,7 +1657,7 @@ class MainActivity : Activity() {
         val today = forecast?.day(now.toLocalDate())
         val lamps = RoomLife.lampsLit(now.toLocalTime(), today?.sunrise, today?.sunset)
         val song = playingSong?.takeIf { it.playing }
-        val scene = previewedScene ?: RoomLife.sceneAt(now, song != null, lamps)
+        val scene = (previewedScene ?: RoomLife.sceneAt(now, song != null, lamps)).let { if (st.roomCrab) it else RoomLife.alone(it) }
         // Before the clip: a failure calls back at once.
         roomView.update(
             time = TIME_FMT.format(now),
@@ -1671,7 +1675,7 @@ class MainActivity : Activity() {
             },
         )
         val preview = st.previewRoom?.takeIf { previewedScene != null }
-        roomView.show(scene, preview?.endsWith("-night") ?: lamps, clipOnly = preview?.contains("-clip") == true)
+        roomView.show(scene, preview?.endsWith("-night") ?: lamps, st.roomCrab, clipOnly = preview?.contains("-clip") == true)
     }
 
     private fun closeBriefCard(st: EchoMuseUiState) {
@@ -2191,6 +2195,7 @@ class MainActivity : Activity() {
         }
         wakeSwitch.isChecked = st.wakeWordEnabled
         nightSwitch.isChecked = st.nightHours.enabled
+        crabSwitch.isChecked = st.roomCrab
         listOf(st.nightHours.start, st.nightHours.end).forEachIndexed { i, minute ->
             nightTimes[i].text = NightHours.text(minute)
             nightTimes[i].alpha = if (st.nightHours.enabled) 1f else 0.4f

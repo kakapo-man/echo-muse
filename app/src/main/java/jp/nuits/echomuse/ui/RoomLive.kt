@@ -27,6 +27,7 @@ internal class RoomLive(context: Context) : WebView(context) {
     private var ready = false
     private var chosen: Boolean? = settings().run { if (contains(WHOLE)) getBoolean(WHOLE, false) else null }
 
+    private var pet = true
     var whole = false
         private set
     private var closed = false
@@ -65,16 +66,17 @@ internal class RoomLive(context: Context) : WebView(context) {
         }
     }
 
-    fun show(scene: RoomScene, lampsLit: Boolean) {
+    fun show(scene: RoomScene, lampsLit: Boolean, crab: Boolean) {
         val spot = scene.spot
         whole = chosen ?: (scene == RoomScene.ROOM)
-        if (lampsLit != lamps) {
+        if (lampsLit != lamps || crab != pet) {
             lamps = lampsLit
+            pet = crab
             shown = scene
             ready = false
             removeCallbacks(late)
             postDelayed(late, READY_MS)
-            loadUrl("https://$HOST/index.html?app=1&level=6&scale=0.75&at=$spot&wide=${if (whole) 1 else 0}&night=${if (lampsLit) 1 else 0}")
+            loadUrl("https://$HOST/index.html?app=1&level=6&scale=0.75&at=$spot&wide=${if (whole) 1 else 0}&night=${if (lampsLit) 1 else 0}&crab=${if (crab) 1 else 0}")
         } else if (scene != shown && ready) {
             shown = scene
             evaluateJavascript("room.setHome('$spot',${if (whole) 1 else 0})", null)

@@ -408,7 +408,7 @@ function act(dt) {
     const round = P < 0 ? 0 : 2 * PI * step(RUN[0] + .25, RUN[1] + .25, P); quat.copy(upright(S.face + round)); muse.quaternion.copy(quat); heading = S.face;
     nod = 17 - 6 * pat; lh = to(lh, [.45 + .06 * w(2), -.14, .80], greet); lean += 7 * greet; bx = 21 * pat + 9 * five;
     if (pat) { // the palm lies on the crab's back, wherever that is; the other hand rests on the knee
-      const off = 1 - step(3.5, 4.7, P) * (1 - step(7.3, 8, P)), palm = body.worldToLocal(crab.back(.015 + .035 * w(1.1), .02 * w(.55)).add(V(0, 0, .094 + .010 * w(2.2) + .07 * off))); lh = to(lh, [palm.x + .30 * off, palm.y + .10 * off, palm.z + .1], pat); // reaches out from the side, not past the face rh = to(rh, [-.25, -.17, .30], pat);
+      const off = 1 - step(3.5, 4.7, P) * (1 - step(7.3, 8, P)), palm = body.worldToLocal(crab.back(.015 + .035 * w(1.1), .02 * w(.55)).add(V(0, 0, .094 + .010 * w(2.2) + .07 * off))); lh = to(lh, [palm.x + .30 * off, palm.y + .10 * off, palm.z + .1], pat); /* reaches out from the side, not past the face */ rh = to(rh, [-.25, -.17, .30], pat);
     } lh = to(lh, [.20, -.415, .525], five);
     lh = to(lh, [.36, -.30, .58 + .06 * w(3)], run); rh = to(rh, [-.36, -.30, .58 - .06 * w(3)], run); muse.position.z += .03 * run * abs(w(1.7)) + .05 * hop * end;
     by += 12 * b * end; bz += 9 * b * end; lh = to(lh, [.38, -.08, .84 + .05 * b], end); rh = to(rh, [-.38, -.08, .84 - .05 * b], end); lean += 11 * sin(t * 5.8 - .7) * end; if (end > .5 || (pat > .5 && t % 3 < 1.6)) blinkNow = .13;
@@ -495,7 +495,8 @@ function film(dt) {
   for (const [w, behind] of [[leftWall, camera.position.x < -.02], [backWall, camera.position.y > D - .02]]) if (w.material.transparent !== behind) { w.material.transparent = behind; w.material.opacity = behind ? .16 : 1; w.material.depthWrite = !behind; w.renderOrder = behind ? 5 : 0; w.material.needsUpdate = true; if (w === backWall) pane.visible = !behind; }
 }
 // ------------------------------------------------ its pet
-const crab = makeCrab({ scene, night, shadow: !L.light, free, route, start: [2.4, 2.2], puff: (what, from) => drift(zeds, from) }), under = blob.clone(); under.scale.setScalar(.62); scene.add(under);
+const nobody = { update() {}, at: [-9, -9], z: 0, what: "leap", hello: 0, game: () => -1, touched: () => 1e9 }; // ?crab=0: it does not live here
+const crab = num("crab", 1) ? makeCrab({ scene, night, shadow: !L.light, free, route, start: [2.4, 2.2], puff: (what, from) => drift(zeds, from) }) : nobody, under = blob.clone(); under.scale.setScalar(.62); scene.add(under);
 function pet(dt) {
   crab.update(t, dt, { spot, mode, T: t - since, pos, face: SPOTS[spot].face, goal: SPOTS[spot].seat, camera: camera.position }); under.position.set(...crab.at, crab.z + .02); under.visible = (!L.shadow || !!L.light) && crab.what !== "leap";
 }
