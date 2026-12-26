@@ -1614,7 +1614,7 @@ class MainActivity : Activity() {
         val now = SystemClock.uptimeMillis()
         if (st.previewRoom != previewedRoom) {
             previewedRoom = st.previewRoom
-            previewedScene = RoomScene.values().firstOrNull { (if (it == RoomScene.ROOM) it.clip else it.spot) == st.previewRoom?.removeSuffix("-night")?.removeSuffix("-clip") }
+            previewedScene = RoomScene.values().firstOrNull { (if (it == RoomScene.ROOM) it.clip else it.spot) == st.previewRoom?.removeSuffix("-night")?.removeSuffix("-clip")?.removeSuffix("-swap") }
             if (previewedScene != null) lastUse = now - CALM_IDLE_MS
         }
         val busy = st.activity != null || st.workingHere || st.voiceNote != VoiceNoteState.NONE
@@ -1677,6 +1677,7 @@ class MainActivity : Activity() {
         )
         val preview = st.previewRoom?.takeIf { previewedScene != null }
         roomView.show(scene, preview?.endsWith("-night") ?: lamps, st.roomCrab, clipOnly = preview?.contains("-clip") == true)
+        if (preview?.contains("-swap") == true && roomView.isLive) roomView.previewSwap()
     }
 
     private fun closeBriefCard(st: EchoMuseUiState) {

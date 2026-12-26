@@ -11,6 +11,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.Surface
 import android.view.TextureView
 import android.view.View
@@ -18,6 +19,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
+import kotlin.random.Random
 
 /**
  * Muse's room over the whole screen, while nobody uses the Echo. The clips are rendered beforehand (scripts/room):
@@ -46,6 +48,14 @@ internal class RoomView(context: Context, private val onFailure: () -> Unit, onL
         }
     }
 
+    /** The words and buttons over the room. They never stay in one place for long, or they would burn into the screen. */
+    private val hud = FrameLayout(context)
+    private var swapped = false
+    private var touchedAt = 0L
+    private var nextSwap = 0L
+    private var nextShift = 0L
+    private var shift = 0
+
     private var player: MediaPlayer? = null
     private var clip = 0
     private var moving = false
@@ -73,13 +83,9 @@ internal class RoomView(context: Context, private val onFailure: () -> Unit, onL
         addView(View(context).apply {
             background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xD90A1536.toInt(), 0x0A1536))
         }, LayoutParams(MATCH_PARENT, 210, Gravity.BOTTOM))
-        place(clock, 30, 366, 290, 104)
-        place(sky, 326, 382, 40, 40)
-        place(date, 374, 384, 560, 36)
-        place(doing, 330, 424, 440, 36)
-        addView(news, LayoutParams(LayoutParams.WRAP_CONTENT, 44, Gravity.TOP or Gravity.END).apply { setMargins(0, 18, 18, 0) })
-        addView(leave, LayoutParams(148, 68, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, 18, 18) })
-        addView(view, LayoutParams(148, 68, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, 18, 98) })
+        addView(hud, MATCH_PARENT, MATCH_PARENT)
+        listOf(clock, sky, date, doing, news, leave, view).forEach { hud.addView(it) }
+        arrange()
         isClickable = true // nothing behind the room is touched
         video.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) = play()
@@ -90,6 +96,60 @@ internal class RoomView(context: Context, private val onFailure: () -> Unit, onL
                 return true
             }
         }
+    }
+
+    /** Everything on its side of the screen: the clock left and the buttons right, or [swapped]. */
+    private fun arrange() {
+        fun put(view: View, atStart: Boolean, margin: Int, y: Int, w: Int, h: Int) {
+            val left = atStart != swapped
+            view.layoutParams = LayoutParams(w, h, Gravity.TOP or if (left) Gravity.LEFT else Gravity.RIGHT).apply {
+                topMargin = y
+                if (left) leftMargin = margin else rightMargin = margin
+            }
+        }
+        put(clock, true, 30, 366, 290, 104)
+        put(sky, true, 326, 382, 40, 40)
+        put(date, true, 374, 384, 560, 36)
+        put(doing, true, 330, 424, 440, 36)
+        put(news, false, 18, 18, LayoutParams.WRAP_CONTENT, 44)
+        put(leave, false, 18, 394, 148, 68)
+        put(view, false, 18, 314, 148, 68)
+        listOf(clock, date, doing).forEach { it.gravity = Gravity.CENTER_VERTICAL or if (swapped) Gravity.RIGHT else Gravity.LEFT }
+    }
+
+    /** Every second. A few pixels every 30 seconds and the other side every 5 to 10 minutes, as on the ordinary screen. */
+    private fun keepMoving() {
+        val now = SystemClock.uptimeMillis()
+        if (nextSwap == 0L) nextSwap = now + Random.nextLong(300_000, 600_001)
+        if (now - touchedAt < 15_000) return // no button moves away from a finger
+        if (now >= nextSwap) swap()
+        else if (now >= nextShift) {
+            val (x, y) = SHIFTS[shift]
+            shift = (shift + 1) % SHIFTS.size
+            nextShift = now + 30_000
+            hud.animate().translationX(x).translationY(y).setDuration(2000).start()
+        }
+    }
+
+    private fun swap() {
+        val now = SystemClock.uptimeMillis()
+        nextSwap = now + Random.nextLong(300_000, 600_001)
+        nextShift = now + 30_000
+        hud.animate().alpha(0f).setDuration(600).withEndAction {
+            swapped = !swapped
+            arrange()
+            hud.animate().alpha(1f).setDuration(600).start()
+        }.start()
+    }
+
+    /** For trying it out: the clock on the right now. */
+    fun previewSwap() {
+        if (!swapped && hud.alpha == 1f) swap()
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        touchedAt = SystemClock.uptimeMillis()
+        return super.dispatchTouchEvent(event)
     }
 
     fun show(scene: RoomScene, lampsLit: Boolean, crab: Boolean, clipOnly: Boolean = false) {
@@ -172,6 +232,7 @@ internal class RoomView(context: Context, private val onFailure: () -> Unit, onL
     }
 
     fun update(time: String, day: String, temperature: Int?, code: Int?, dark: Boolean, words: String, own: Boolean, notice: String) {
+        keepMoving()
         clock.show(time)
         date.show(if (temperature == null) day else "$temperature°C　$day")
         doing.show(liveWords.takeIf { own } ?: words)
@@ -256,6 +317,7 @@ internal class RoomView(context: Context, private val onFailure: () -> Unit, onL
         if (text.toString() != value) text = value
     }
 
-    private fun place(view: View, x: Int, y: Int, w: Int, h: Int) =
-        addView(view, LayoutParams(w, h).apply { leftMargin = x; topMargin = y })
+    private companion object {
+        val SHIFTS = listOf(4f to -3f, -3f to 4f, 3f to 3f, -4f to -4f)
+    }
 }
