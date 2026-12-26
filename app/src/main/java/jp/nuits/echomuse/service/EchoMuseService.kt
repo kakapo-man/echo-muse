@@ -3325,7 +3325,13 @@ class EchoMuseService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        startForeground(NOTIFICATION_ID, buildNotification())
+        try {
+            startForeground(NOTIFICATION_ID, buildNotification())
+        } catch (e: SecurityException) { // Android started it again by itself, with nothing on the screen
+            Log.w("EchoMuse", "the service may not use the microphone now, opening the screen", e)
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            stopSelf()
+        }
         EchoMuseRuntime.initialize(this)
     }
 
@@ -3439,12 +3445,14 @@ class AdminCommandReceiver : BroadcastReceiver() {
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action == Intent.ACTION_BOOT_COMPLETED) {
-            EchoMuseService.start(context)
+            // From Android 14 on, the microphone service may only start behind a visible screen: MainActivity starts it.
+            if (android.os.Build.VERSION.SDK_INT < 34) EchoMuseService.start(context)
             try {
                 context.startActivity(
                     Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.w("EchoMuse", "could not open the screen after the start", e)
             }
         }
     }

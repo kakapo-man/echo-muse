@@ -17,7 +17,7 @@ import java.io.IOException
  * The page comes out of the app; nothing is loaded from the network.
  */
 @SuppressLint("SetJavaScriptEnabled", "ViewConstructor")
-internal class RoomLive(context: Context) : WebView(context) {
+internal class RoomLive(context: Context, private val shape: Float) : WebView(context) {
     var onReady: () -> Unit = {}
     var onWords: (String) -> Unit = {}
     var onBroken: (String) -> Unit = {}
@@ -76,7 +76,7 @@ internal class RoomLive(context: Context) : WebView(context) {
             ready = false
             removeCallbacks(late)
             postDelayed(late, READY_MS)
-            loadUrl("https://$HOST/index.html?app=1&level=6&scale=0.75&at=$spot&wide=${if (whole) 1 else 0}&night=${if (lampsLit) 1 else 0}&crab=${if (crab) 1 else 0}")
+            loadUrl("https://$HOST/index.html?app=1&level=6&scale=0.75&shape=$shape&at=$spot&wide=${if (whole) 1 else 0}&night=${if (lampsLit) 1 else 0}&crab=${if (crab) 1 else 0}")
         } else if (scene != shown && ready) {
             shown = scene
             evaluateJavascript("room.setHome('$spot',${if (whole) 1 else 0})", null)

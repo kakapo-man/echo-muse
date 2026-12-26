@@ -454,7 +454,7 @@ class MainActivity : Activity() {
     }
 
     /** The pages, and beside them what can be done with the document. */
-    private fun buildDocumentPanel() = FrameLayout(this).apply {
+    private fun buildDocumentPanel() = Stage(this).apply {
         visibility = View.GONE
         isClickable = true
         setBackgroundColor(0xFF11172E.toInt())
@@ -465,7 +465,7 @@ class MainActivity : Activity() {
             val name = if (enlarged) "全体" else "拡大"
             if (documentZoom.text.toString() != name) documentZoom.text = name
         })
-        place(documentView, 0, 0, 852, 480)
+        addView(documentView, 852, MATCH_PARENT)
         place(roundButton(R.drawable.ic_close, "閉じる") {
             EchoMuseRuntime.state.value.image?.let { EchoMuseRuntime.closeImage(it.id) }
         }, 879, 14, 54, 54)
@@ -888,7 +888,7 @@ class MainActivity : Activity() {
     }
 
     private fun buildLayout() {
-        rootFrame = FrameLayout(this).apply {
+        rootFrame = Stage(this).apply {
             setBackgroundColor(0xFF11172E.toInt())
         }
 
@@ -1058,7 +1058,7 @@ class MainActivity : Activity() {
         return handled
     }
 
-    private fun buildStandbyLayout() = FrameLayout(this).apply {
+    private fun buildStandbyLayout() = Stage(this).apply {
         val lake = ImageView(context).apply {
             setImageResource(R.drawable.lake)
             scaleType = ImageView.ScaleType.FIT_XY
@@ -1072,7 +1072,14 @@ class MainActivity : Activity() {
             alpha = 0f
         }
         place(shade, 240, 0, 720, 480)
-        val panel = FrameLayout(context).apply { clipChildren = false }
+        // On a taller screen the picture grows, and what lies on it stays in the middle.
+        addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
+            val tall = maxOf(1f, (bottom - top) / PanelFrame.HEIGHT.toFloat())
+            lake.scaleX = tall
+            lake.scaleY = tall
+            shade.scaleY = tall
+        }
+        val panel = Stage(context).apply { clipChildren = false }
         addView(panel, MATCH_PARENT, MATCH_PARENT)
         val brand = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -1215,7 +1222,7 @@ class MainActivity : Activity() {
         walk = StandbyMotion(panel, lake, shade, portrait, clock, listOf(gear, standbyNightBtn, roomBtn, brand))
     }
 
-    private fun buildCallLayout() = FrameLayout(this).apply {
+    private fun buildCallLayout() = Stage(this).apply {
         visibility = View.GONE
         setBackgroundColor(0xFF11172E.toInt())
         callName = label("", 18, true).apply {
@@ -1349,7 +1356,7 @@ class MainActivity : Activity() {
         place(hangup, 190, 394, 148, 62)
     }
 
-    private fun buildSetupLayout() = FrameLayout(this).apply {
+    private fun buildSetupLayout() = Stage(this).apply {
         visibility = View.GONE
         setupStepHeader = label("", 30, true).apply { gravity = Gravity.CENTER_VERTICAL }
         place(setupStepHeader, 40, 28, 750, 54)
@@ -1380,7 +1387,7 @@ class MainActivity : Activity() {
         place(actions, 40, 380, 880, 60)
     }
 
-    private fun buildSettingsOverlay() = FrameLayout(this).apply {
+    private fun buildSettingsOverlay() = Stage(this).apply {
         val overlay = this
         setBackgroundColor(0xFF11172E.toInt())
         visibility = View.GONE

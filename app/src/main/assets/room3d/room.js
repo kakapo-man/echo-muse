@@ -23,10 +23,12 @@ let seed = 4; const rnd = (a, b) => { seed = (seed * 16807) % 2147483647; return
 
 const renderer = new THREE.WebGLRenderer({ antialias: num("aa", 1) === 1, powerPreference: "high-performance" });
 const width = pc && !q.has("scale") ? min(1920, innerWidth * devicePixelRatio) : 960 * scale;
-renderer.setSize(width, width / 2, false);
+const shape = num("shape", 2); document.documentElement.style.setProperty("--shape", shape); // width by height: 2 on the Echo
+const FOV = 2 * Math.atan(Math.tan(14.5 * Math.PI / 180) * 2 / shape) * 180 / Math.PI; // a taller picture shows more above and below
+renderer.setSize(width, Math.round(width / shape), false);
 document.getElementById("stage").append(renderer.domElement);
 const scene = new THREE.Scene(); scene.background = new THREE.Color(night ? "#1C2340" : "#F1EADF");
-const camera = new THREE.PerspectiveCamera(24, 2, .3, 30); camera.up.set(0, 0, 1);
+const camera = new THREE.PerspectiveCamera(24, shape, .3, 30); camera.up.set(0, 0, 1);
 
 // ------------------------------------------------ the room: one mesh, one draw call. z is up, as in room.py
 const room3 = [0, 1, 2].map(() => ({ p: [], n: [], c: [], i: [] })); // everything else, the left wall, the back wall
@@ -492,7 +494,7 @@ function film(dt) {
   const S = SPOTS[spot], far = mode !== "do", k = min(1, dt * 1.6);
   eye.lerp(wide ? V(8.4, -5, 4.9) : far ? V(pos.x * .5 + 2.6, -1.6, 2) : V(...S.eye), k); aim.lerp(wide ? V(3, 2.1, .6) : far ? pos.clone().add(V(0, 0, .5)) : V(...S.to), k);
   if (!press && t - letGo > (wide ? 40 : 10)) { az = Math.atan2(sin(az), cos(az)); az *= 1 - min(1, dt * .4); el *= 1 - min(1, dt * .4); }
-  const d = eye.clone().sub(aim).applyAxisAngle(Z, az + .04 * sin(t * .3)); d.z += el * d.length(); camera.position.copy(aim).add(d); camera.position.z = max(.15, camera.position.z); camera.fov = 29; camera.updateProjectionMatrix(); camera.lookAt(aim);
+  const d = eye.clone().sub(aim).applyAxisAngle(Z, az + .04 * sin(t * .3)); d.z += el * d.length(); camera.position.copy(aim).add(d); camera.position.z = max(.15, camera.position.z); camera.fov = FOV; camera.updateProjectionMatrix(); camera.lookAt(aim);
   for (const [w, behind] of [[leftWall, camera.position.x < -.02], [backWall, camera.position.y > D - .02]]) if (w.material.transparent !== behind) { w.material.transparent = behind; w.material.opacity = behind ? .16 : 1; w.material.depthWrite = !behind; w.renderOrder = behind ? 5 : 0; w.material.needsUpdate = true; if (w === backWall) pane.visible = !behind; }
 }
 // ------------------------------------------------ its pet

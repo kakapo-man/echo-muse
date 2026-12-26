@@ -5,8 +5,11 @@ import org.junit.Test
 
 class PanelFrameTest {
     @Test
-    fun theEchoIsNotScaled() = assertEquals(1f, PanelFrame.fit(960, 480), 0f)
+    fun theEchoKeepsItsOwnPixels() = assertEquals(480, PanelFrame.panelHeight(960, 480))
 
     @Test
-    fun aTallerScreenIsFilledFromSideToSide() = assertEquals(4 / 3f, PanelFrame.fit(1280, 800), 0.001f)
+    fun aTallerScreenIsFilled() = assertEquals(600, PanelFrame.panelHeight(1280, 800))
+
+    @Test
+    fun aScreenHeldUprightGetsBars() = assertEquals(720, PanelFrame.panelHeight(800, 1280))
 }

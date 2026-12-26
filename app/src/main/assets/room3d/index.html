@@ -3,7 +3,7 @@
 <style>
 html,body{margin:0;height:100%;background:#1c2340;color:#fff;font-family:sans-serif;overflow:hidden}
 #stage{position:absolute;inset:0;display:grid;place-items:center}
-canvas{display:block;aspect-ratio:2;width:min(100vw,200vh);touch-action:none;cursor:grab}
+canvas{display:block;aspect-ratio:var(--shape,2);width:min(100vw,calc(var(--shape,2)*100vh));touch-action:none;cursor:grab}
 #clock{position:absolute;left:24px;bottom:14px;font-size:64px;font-weight:200;text-shadow:0 1px 8px #0008;pointer-events:none}
 #doing{font-size:20px;font-weight:400;margin-left:16px}
 #bar{position:absolute;top:10px;left:10px;display:flex;flex-wrap:wrap;gap:6px}

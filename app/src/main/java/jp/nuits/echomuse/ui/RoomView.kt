@@ -102,8 +102,10 @@ internal class RoomView(context: Context, private val onFailure: () -> Unit, onL
     private fun arrange() {
         fun put(view: View, atStart: Boolean, margin: Int, y: Int, w: Int, h: Int) {
             val left = atStart != swapped
-            view.layoutParams = LayoutParams(w, h, Gravity.TOP or if (left) Gravity.LEFT else Gravity.RIGHT).apply {
-                topMargin = y
+            // The news hangs from the top; the rest stands on the bottom, however tall the screen is.
+            val up = view === news
+            view.layoutParams = LayoutParams(w, h, (if (up) Gravity.TOP else Gravity.BOTTOM) or if (left) Gravity.LEFT else Gravity.RIGHT).apply {
+                if (up) topMargin = y else bottomMargin = PanelFrame.HEIGHT - y - h
                 if (left) leftMargin = margin else rightMargin = margin
             }
         }
@@ -160,8 +162,14 @@ internal class RoomView(context: Context, private val onFailure: () -> Unit, onL
         }
     }
 
+    /** Width by height. The room itself has no size before it is first shown, so its parent is asked. */
+    private fun shape(): Float {
+        val whole = parent as? View
+        return if (whole != null && whole.height > 0) whole.width / whole.height.toFloat() else 2f
+    }
+
     private fun showLive(scene: RoomScene, lampsLit: Boolean, crab: Boolean) {
-        val room = live ?: RoomLive(context).also {
+        val room = live ?: RoomLive(context, shape()).also {
             if (clip != 0) close()
             live = it
             addView(it, 2, LayoutParams(MATCH_PARENT, MATCH_PARENT))
