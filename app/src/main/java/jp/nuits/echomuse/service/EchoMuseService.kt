@@ -3315,6 +3315,8 @@ class EchoMuseService : Service() {
         const val NOTIFICATION_ID = 1001
 
         fun start(context: Context) {
+            // From Android 14 on, a microphone service without the permission ends the app. MainActivity asks, then starts it.
+            if (context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) return
             val intent = Intent(context, EchoMuseService::class.java)
             context.startForegroundService(intent)
         }

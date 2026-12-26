@@ -146,6 +146,16 @@ YouTube の再生（`skills/NewPipePlayer.kt`、2026-12-21 に実機で確認）
 
 - 動画の再生中に本体ごと再起動した（2026-12-21 18:18、kernel panic）。メモリ不足ではない。画面の部品のエラー（M4U translation fault、DISP_OVL1）→ 大量の記録の書き出しで約1秒詰まる → マイクの SPI 転送が時間切れ → `mtk_spi_interrupt` の NULL 参照で停止。最初のエラーの原因は不明。調べ方: `adb root` して `/sys/fs/pstore/console-ramoops`。対策の候補（NewPipe の既定の解像度を 480p へ、起動時に `/proc/sys/kernel/printk` を下げる）は、ユーザーが「やらない」と決めた。
 
+## 2台目: Lenovo ThinkSmart View（CD-18781Y、2026-12-26）
+- LineageOS 24（Android 17、64ビット専用、メモリ約2GB、画面 800x1280）。https://github.com/salaman/tsv-lineage の作者が配る版を https://tsv.chrs.pw/ （Windows の Chrome か Edge）で書き込んだ。純正の bootloader unlock はしない（起動できなくなることがある）。
+- 書き込みモード（05c6:9008）: 電源を抜き、音量＋と−を押したまま電源を挿す。Windows では Zadig で `QUSB__BULK` に WinUSB を入れる。書き込み後に 05c6:900e で止まったら、USB と電源を抜き、電源だけ挿し直す。
+- 純正の控え: `D:\ThinkSmart-backup`（boot, system, vendor, userdata, cache, oem, GPT。指紋は確認済み）。他の機体に書き戻さない。
+- つなぐ: `adb connect 192.168.2.162:5555`（2026-12-26 時点の IP。`adb tcpip 5555` で開いたので、再起動すると USB からやり直しになる見込み）。USB は Echo と同じで、約1MB以上を送ると止まる。Echo と2台あるので `ANDROID_SERIAL` を必ず指定する。
+- アプリは Echo と同じ APK（32・64ビットの両方入り）。部品は `scripts/build_opus.py arm64-v8a` と `scripts/build_wakeword.py --abi arm64-v8a`（NDK 27.2.12479018、SDK は `.cache/muse-gadget-sdk` に決められた版）。画面は `ui/PanelFrame.kt` が 960x480 のまま約1.33倍にし、上下に帯が残る。
+- 付けた設定: マイク・位置・Bluetooth の許可、`SYSTEM_ALERT_WINDOW`、通知へのアクセス、ロック画面なし、`wm user-rotation lock 1` と `wm fixed-to-user-rotation enabled`（横向き）、時刻は Asia/Tokyo。
+- マイクとカメラは本体のスイッチで切れる（`dumpsys sensor_privacy` の `state_type=1` が切れている印）。Android 14 以降は、マイクの許可の前にサービスを始めるとアプリが落ちる（`EchoMuseService.start` で待つ）。
+- SDK トークンはアカウントに1つで、Echo と同じものを使う。作り直す時は両方に入れ直す。ペアリング名は `MuseGadgetC695E7`。
+
 ## リポジトリ
 - 場所: `~/ghq/github.com/kakapo-man/echo-muse`
 - `origin` = kakapo-man/echo-muse（fork）、`upstream` = nuitsjp/echo-muse。upstream には送らない前提。

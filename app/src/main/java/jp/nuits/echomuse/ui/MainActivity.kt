@@ -883,6 +883,7 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        EchoMuseService.start(this)
         EchoMuseRuntime.refreshPermissions()
     }
 
@@ -996,7 +997,7 @@ class MainActivity : Activity() {
         }
         rootFrame.addView(nightView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
-        setContentView(rootFrame)
+        setContentView(PanelFrame(this).apply { addView(rootFrame) })
         updateClockText()
     }
 
@@ -1020,7 +1021,7 @@ class MainActivity : Activity() {
         setCompoundDrawables(image, null, null, null)
     }
 
-    // Pixel coordinates match the fixed 960 x 480 Echo Show panel.
+    // Pixel coordinates match the fixed 960 x 480 Echo Show panel. PanelFrame enlarges it on other screens.
     private fun FrameLayout.place(view: View, x: Int, y: Int, w: Int, h: Int) {
         addView(view, FrameLayout.LayoutParams(w, h).apply { leftMargin = x; topMargin = y })
     }

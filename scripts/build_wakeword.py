@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build libmuse_wakeword.so (with JNI bridge) and ww-run for Android armeabi-v7a using NDK."""
+"""Build libmuse_wakeword.so (with JNI bridge) and ww-run for Android using NDK: armeabi-v7a (Echo Show 5) and arm64-v8a."""
 
 from __future__ import annotations
 
@@ -24,7 +24,11 @@ WW_DIR = SDK_REPO / "esp32" / "components" / "muse_wakeword"
 LINUX_WW_DIR = SDK_REPO / "linux" / "wakeword"
 JNI_SRC = ROOT / "native" / "wakeword" / "muse_wakeword_jni.c"
 DEPS_DIR = ROOT / "downloads" / "wakeword-deps"
-OUT_JNILIBS = ROOT / "app" / "src" / "main" / "jniLibs" / "armeabi-v7a"
+JNI_LIBS = ROOT / "app" / "src" / "main" / "jniLibs"
+ABIS = {
+    "armeabi-v7a": ["--target=armv7a-linux-androideabi28", "-march=armv7-a", "-mfpu=neon", "-mfloat-abi=softfp"],
+    "arm64-v8a": ["--target=aarch64-linux-android28"],
+}
 OUT_TOOLS = ROOT / "downloads" / "wakeword-android-build"
 
 REGISTRY = "https://components-file.espressif.com/components"
@@ -133,6 +137,7 @@ def parse_cmake_list(cmake_text: str, var_name: str) -> list[str]:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--commit", default=None, help="Override upstream SDK commit to build against")
+    ap.add_argument("--abi", choices=list(ABIS), action="append", help="Only this one (default: all)")
     args = ap.parse_args()
 
     if not WW_DIR.is_dir() or not LINUX_WW_DIR.is_dir():
@@ -157,12 +162,19 @@ def main() -> None:
     if dirty:
         raise RuntimeError(f"SDK working tree at {SDK_REPO} has uncommitted changes:\n{dirty}")
 
+    for abi in args.abi or ABIS:
+        build(abi)
+
+
+def build(abi: str) -> None:
+    OUT_JNILIBS = JNI_LIBS / abi
+    OUT_TOOLS = globals()["OUT_TOOLS"] / abi
     ndk_bin = find_ndk_bin()
     exe_suffix = ".exe" if os.name == "nt" else ""
     cc = str(ndk_bin / f"clang{exe_suffix}")
     cxx = str(ndk_bin / f"clang++{exe_suffix}")
     strip = str(ndk_bin / f"llvm-strip{exe_suffix}")
-    target_flag = "--target=armv7a-linux-androideabi28"
+    target_flag = ABIS[abi][0]
     print(f"Using NDK toolchain: {ndk_bin}", flush=True)
 
     OUT_JNILIBS.mkdir(parents=True, exist_ok=True)
@@ -182,12 +194,9 @@ def main() -> None:
         assert len(et_core) > 10 and len(et_espnn) == 3
 
         common_flags = [
-            target_flag,
+            *ABIS[abi],
             "-O2",
             "-fPIC",
-            "-march=armv7-a",
-            "-mfpu=neon",
-            "-mfloat-abi=softfp",
             "-ffunction-sections",
             "-fdata-sections",
             f"-ffile-prefix-map={src_dir}=deps",
@@ -258,7 +267,7 @@ def main() -> None:
         pte_s.write_text(pte_asm, encoding="utf-8")
         add_job(cc, pte_s, [])
 
-        print(f"Compiling {len(jobs)} translation units for armeabi-v7a ...", flush=True)
+        print(f"Compiling {len(jobs)} translation units for {abi} ...", flush=True)
 
         def run_one(cmd: list[str]) -> None:
             res = subprocess.run(cmd, capture_output=True, text=True)
@@ -304,6 +313,7 @@ def main() -> None:
                 "-o",
                 str(out_path),
                 f"@{rsp_file}",
+                "-Wl,-z,max-page-size=16384",
                 "-Wl,--gc-sections",
                 "-Wl,-O1",
                 f"-Wl,--version-script={version_script}",

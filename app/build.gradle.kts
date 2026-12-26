@@ -14,7 +14,8 @@ android {
         versionName = "0.1.0"
 
         ndk {
-            abiFilters += "armeabi-v7a"
+            // Echo Show 5, and 64-bit devices such as the ThinkSmart View.
+            abiFilters += listOf("armeabi-v7a", "arm64-v8a")
         }
     }
 

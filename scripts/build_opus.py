@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Cross-compile official Xiph libopus 1.5.2 + JNI bridge for Android armeabi-v7a."""
+"""Cross-compile official Xiph libopus 1.5.2 + JNI bridge for Android: armeabi-v7a (Echo Show 5) and arm64-v8a."""
 from __future__ import annotations
 
 import hashlib
 import os
 import platform
 import subprocess
+import sys
 import tarfile
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -18,8 +19,11 @@ OPUS_URL = f"https://downloads.xiph.org/releases/opus/opus-{OPUS_VERSION}.tar.gz
 OPUS_SHA256 = "65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1"
 OPUS_TARBALL = DOWNLOADS / f"opus-{OPUS_VERSION}.tar.gz"
 OPUS_SRC = DOWNLOADS / f"opus-{OPUS_VERSION}"
-BUILD_DIR = DOWNLOADS / "opus-build-armeabi-v7a"
-OUT_SO = ROOT / "app" / "src" / "main" / "jniLibs" / "armeabi-v7a" / "libmuse_opus.so"
+JNI_LIBS = ROOT / "app" / "src" / "main" / "jniLibs"
+ABIS = {
+    "armeabi-v7a": ["--target=armv7a-linux-androideabi28", "-march=armv7-a", "-mfpu=neon", "-mfloat-abi=softfp"],
+    "arm64-v8a": ["--target=aarch64-linux-android28"],
+}
 JNI_SRC = ROOT / "native" / "opus" / "muse_opus_jni.c"
 
 
@@ -116,6 +120,13 @@ def parse_mk_sources(mk_path: Path, var_names: list[str]) -> list[str]:
 
 def main() -> None:
     ensure_opus_source()
+    for abi in sys.argv[1:] or ABIS:
+        build(abi)
+
+
+def build(abi: str) -> None:
+    BUILD_DIR = DOWNLOADS / f"opus-build-{abi}"
+    OUT_SO = JNI_LIBS / abi / "libmuse_opus.so"
     bin_dir, sysroot = find_ndk_toolchain()
     exe_suffix = ".exe" if os.name == "nt" else ""
     clang = bin_dir / f"clang{exe_suffix}"
@@ -131,11 +142,8 @@ def main() -> None:
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
     common_flags = [
         str(clang),
-        "--target=armv7a-linux-androideabi28",
+        *ABIS[abi],
         f"--sysroot={sysroot}",
-        "-march=armv7-a",
-        "-mfpu=neon",
-        "-mfloat-abi=softfp",
         "-fPIC",
         "-O3",
         "-ffunction-sections",
@@ -183,7 +191,7 @@ def main() -> None:
         if r.returncode != 0:
             raise RuntimeError(f"Compile failed for {src}:\n{r.stderr}")
 
-    print(f"Compiling {len(tasks)} / {len(c_files)} C files for armeabi-v7a libmuse_opus.so ...")
+    print(f"Compiling {len(tasks)} / {len(c_files)} C files for {abi} libmuse_opus.so ...")
     with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as ex:
         list(ex.map(compile_one, tasks))
 
@@ -202,9 +210,10 @@ def main() -> None:
 
     link_cmd = [
         str(clang),
-        "--target=armv7a-linux-androideabi28",
+        ABIS[abi][0],
         f"--sysroot={sysroot}",
         "-shared",
+        "-Wl,-z,max-page-size=16384",
         "-Wl,--gc-sections",
         "-Wl,-O1",
         f"-Wl,--version-script={exports_map}",
